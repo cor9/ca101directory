@@ -38,6 +38,7 @@
     "test:submission-fields": "tsx scripts/test-submission-fields.ts",
     "test:auth-config": "tsx scripts/test-auth-config.ts",
     "test:ga-reporting": "tsx scripts/test-ga-reporting.ts",
+    "test:advertiser-report": "tsx scripts/test-advertiser-report.ts",
     "report:ga-history": "tsx scripts/ga-historical-report.ts",
     "test:category-taxonomy": "tsx scripts/test-category-taxonomy.ts",
     "test:e2e-commercial-loop": "tsx scripts/test-e2e-commercial-loop.ts",

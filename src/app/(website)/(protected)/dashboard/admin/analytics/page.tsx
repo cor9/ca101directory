@@ -19,11 +19,13 @@ import {
   getUsersGrowth,
 } from "@/data/analytics";
 import {
+  type TrafficMetrics,
   getOverallTraffic,
   getTopVendorPages,
   getTrafficSources,
   getTrafficTrend,
 } from "@/lib/analytics/google-analytics";
+import { formatEngagementRate } from "@/lib/analytics/ga-reporting-core";
 import { currentUser } from "@/lib/auth";
 import { verifyDashboardAccess } from "@/lib/dashboard-safety";
 import { constructMetadata } from "@/lib/metadata";
@@ -88,6 +90,17 @@ export default async function AdminAnalyticsPage() {
     getTrafficSources(30, 5),
   ]);
 
+  // GA failures are shown as "Unavailable", never as zero traffic.
+  const gaFailureReason =
+    [gaTraffic, gaTrend, gaTopPages, gaSources]
+      .map((r) => ("reason" in r ? r.reason : null))
+      .find(Boolean) ?? null;
+  const gaStat = (fn: (d: TrafficMetrics) => string) =>
+    gaTraffic.ok ? fn(gaTraffic.data) : "Unavailable";
+  const trendData = gaTrend.ok ? gaTrend.data : [];
+  const sourceData = gaSources.ok ? gaSources.data : [];
+  const topPageData = gaTopPages.ok ? gaTopPages.data : [];
+
   return (
     <AdminDashboardLayout>
       <div className="space-y-8">
@@ -107,41 +120,51 @@ export default async function AdminAnalyticsPage() {
           <h2 className="text-2xl font-semibold text-foreground mb-4">
             Directory Traffic (Last 30 Days)
           </h2>
+          {gaFailureReason && (
+            <div
+              role="alert"
+              className="mb-4 rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm text-foreground"
+            >
+              <strong>Google Analytics data is unavailable.</strong>{" "}
+              {gaFailureReason} Figures below marked Unavailable are not
+              zero traffic; they could not be retrieved.
+            </div>
+          )}
           <div className="grid gap-4 grid-cols-1 md:grid-cols-2 lg:grid-cols-4 mb-6">
             <StatCard
               title="Total Users"
-              value={gaTraffic.totalUsers.toLocaleString()}
+              value={gaStat((d) => d.totalUsers.toLocaleString())}
               subtitle="Unique visitors"
               icon={<Users className="h-4 w-4" />}
             />
             <StatCard
               title="Sessions"
-              value={gaTraffic.sessions.toLocaleString()}
+              value={gaStat((d) => d.sessions.toLocaleString())}
               subtitle="Total visits"
               icon={<TrendingUp className="h-4 w-4" />}
             />
             <StatCard
               title="Page Views"
-              value={gaTraffic.views.toLocaleString()}
+              value={gaStat((d) => d.views.toLocaleString())}
               subtitle="Screens viewed"
               icon={<FileText className="h-4 w-4" />}
             />
             <StatCard
               title="Engagement Rate"
-              value={`${gaTraffic.engagementRate.toFixed(1)}%`}
-              subtitle="Engaged sessions"
+              value={gaStat((d) => formatEngagementRate(d.engagementRate))}
+              subtitle="Engaged sessions ÷ sessions"
               icon={<Target className="h-4 w-4" />}
             />
           </div>
           <div className="grid gap-6 grid-cols-1 lg:grid-cols-2">
             <GrowthLineChart
-              data={gaTrend as any}
+              data={trendData as any}
               title="Views Trend"
               dataKey="views"
               color="#06FFA5"
             />
             <GrowthLineChart
-              data={gaTrend as any}
+              data={trendData as any}
               title="Users Trend"
               dataKey="users"
               color="#A8DADC"
@@ -156,7 +179,7 @@ export default async function AdminAnalyticsPage() {
               Top Traffic Sources
             </h2>
             <DistributionBarChart
-              data={gaSources.map((s) => ({
+              data={sourceData.map((s) => ({
                 name: s.sourceMedium,
                 value: s.sessions,
               }))}
@@ -169,7 +192,7 @@ export default async function AdminAnalyticsPage() {
               Top Viewed Vendor Pages
             </h2>
             <DistributionBarChart
-              data={gaTopPages.map((p) => ({
+              data={topPageData.map((p) => ({
                 name: p.title.replace(" - Child Actor 101 Directory", ""),
                 value: p.views,
               }))}

@@ -1,20 +1,32 @@
 import { BetaAnalyticsDataClient } from "@google-analytics/data";
+import {
+  DIRECTORY_HOST,
+  hostAndPathFilter,
+  hostFilter,
+} from "./ga-reporting-core";
 
-const propertyId = process.env.GA4_PROPERTY_ID;
+/**
+ * GA4 Data API access for the admin and vendor dashboards.
+ *
+ * Every public function returns a GaResult. "Analytics unavailable"
+ * (missing credentials, API/permission error) is a distinct state from
+ * "GA recorded zero traffic" so the UI never shows an outage as 0 visits.
+ */
 
-// Use Service Account credentials for server-to-server communication
-const client = new BetaAnalyticsDataClient({
-  credentials: {
-    client_email: process.env.GOOGLE_CLIENT_EMAIL,
-    // Handle escaped newlines in Vercel environment variables
-    private_key: process.env.GOOGLE_PRIVATE_KEY?.replace(/\\n/g, "\n"),
-  },
-});
+export type GaResult<T> = { ok: true; data: T } | { ok: false; reason: string };
+
+export class GaUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GaUnavailableError";
+  }
+}
 
 export interface TrafficMetrics {
   totalUsers: number;
   sessions: number;
   views: number;
+  /** GA4 ratio between 0 and 1 (NOT a percentage). Use formatEngagementRate(). */
   engagementRate: number;
 }
 
@@ -36,287 +48,201 @@ export interface TrendData {
   users: number;
 }
 
+export function isGaConfigured(): boolean {
+  return Boolean(
+    process.env.GA4_PROPERTY_ID &&
+      process.env.GOOGLE_CLIENT_EMAIL &&
+      process.env.GOOGLE_PRIVATE_KEY,
+  );
+}
+
+let cachedClient: BetaAnalyticsDataClient | null = null;
+
+function getClient(): BetaAnalyticsDataClient {
+  if (!cachedClient) {
+    cachedClient = new BetaAnalyticsDataClient({
+      credentials: {
+        client_email: process.env.GOOGLE_CLIENT_EMAIL,
+        // Handle escaped newlines in Vercel environment variables
+        private_key: process.env.GOOGLE_PRIVATE_KEY?.replace(/\\n/g, "\n"),
+      },
+    });
+  }
+  return cachedClient;
+}
+
 /**
- * Helper to safely query GA4
+ * Run a GA4 report. Throws GaUnavailableError when credentials are missing or
+ * the API call fails; returns [] only when GA genuinely returned no rows.
  */
-async function queryGa4(request: any, fallback: any) {
-  if (
-    !propertyId ||
-    !process.env.GOOGLE_CLIENT_EMAIL ||
-    !process.env.GOOGLE_PRIVATE_KEY
-  ) {
-    console.warn("GA4 credentials not configured.");
-    return fallback;
+export async function runGa4Report(request: any): Promise<any[]> {
+  if (!isGaConfigured()) {
+    throw new GaUnavailableError("GA4 credentials are not configured.");
   }
   try {
-    const [response] = await client.runReport({
-      property: `properties/${propertyId}`,
+    const [response] = await getClient().runReport({
+      property: `properties/${process.env.GA4_PROPERTY_ID}`,
       ...request,
     });
     return response.rows || [];
   } catch (error) {
+    // Log server-side, but never include credentials in the message.
     console.error("GA4 Analytics Error:", error);
-    return fallback;
+    const msg = error instanceof Error ? error.message : "unknown error";
+    throw new GaUnavailableError(`GA4 request failed: ${msg.slice(0, 200)}`);
   }
 }
+
+async function safe<T>(fn: () => Promise<T>): Promise<GaResult<T>> {
+  try {
+    return { ok: true, data: await fn() };
+  } catch (error) {
+    return {
+      ok: false,
+      reason:
+        error instanceof GaUnavailableError
+          ? error.message
+          : "GA4 data is unavailable.",
+    };
+  }
+}
+
+const int = (v?: string | null) => Number.parseInt(v || "0", 10);
+
+const dateRange = (days: number) => [
+  { startDate: `${days}daysAgo`, endDate: "today" },
+];
 
 /**
  * Overall directory traffic (past N days)
  */
-export async function getOverallTraffic(days = 30): Promise<TrafficMetrics> {
-  const rows = await queryGa4(
-    {
-      dateRanges: [{ startDate: `${days}daysAgo`, endDate: "today" }],
+export function getOverallTraffic(days = 30): Promise<GaResult<TrafficMetrics>> {
+  return safe(async () => {
+    const rows = await runGa4Report({
+      dateRanges: dateRange(days),
       metrics: [
         { name: "totalUsers" },
         { name: "sessions" },
         { name: "screenPageViews" },
         { name: "engagementRate" },
       ],
-      dimensionFilter: {
-        filter: {
-          fieldName: "hostName",
-          stringFilter: {
-            matchType: "EXACT",
-            value: "directory.childactor101.com",
-          },
-        },
-      },
-    },
-    [],
-  );
+      dimensionFilter: hostFilter(),
+    });
 
-  if (!rows || rows.length === 0) {
-    return { totalUsers: 0, sessions: 0, views: 0, engagementRate: 0 };
-  }
-
-  const row = rows[0];
-  const totalUsers = Number.parseInt(row.metricValues?.[0]?.value || "0", 10);
-  const sessions = Number.parseInt(row.metricValues?.[1]?.value || "0", 10);
-  const views = Number.parseInt(row.metricValues?.[2]?.value || "0", 10);
-  const engagementRate = Number.parseFloat(row.metricValues?.[3]?.value || "0");
-
-  return { totalUsers, sessions, views, engagementRate };
+    // No rows from a successful call = GA recorded no traffic in the window.
+    if (rows.length === 0) {
+      return { totalUsers: 0, sessions: 0, views: 0, engagementRate: 0 };
+    }
+    const mv = rows[0].metricValues;
+    return {
+      totalUsers: int(mv?.[0]?.value),
+      sessions: int(mv?.[1]?.value),
+      views: int(mv?.[2]?.value),
+      engagementRate: Number.parseFloat(mv?.[3]?.value || "0"),
+    };
+  });
 }
 
 /**
  * Top viewed vendor pages
  */
-export async function getTopVendorPages(
+export function getTopVendorPages(
   days = 30,
   limit = 5,
-): Promise<PageMetrics[]> {
-  const rows = await queryGa4(
-    {
-      dateRanges: [{ startDate: `${days}daysAgo`, endDate: "today" }],
+): Promise<GaResult<PageMetrics[]>> {
+  return safe(async () => {
+    const rows = await runGa4Report({
+      dateRanges: dateRange(days),
       dimensions: [{ name: "pagePath" }, { name: "pageTitle" }],
       metrics: [{ name: "screenPageViews" }, { name: "activeUsers" }],
-      dimensionFilter: {
-        andGroup: {
-          expressions: [
-            {
-              filter: {
-                fieldName: "hostName",
-                stringFilter: {
-                  matchType: "EXACT",
-                  value: "directory.childactor101.com",
-                },
-              },
-            },
-            {
-              filter: {
-                fieldName: "pagePath",
-                stringFilter: {
-                  matchType: "BEGINS_WITH",
-                  value: "/listing/", // Vendor listing pages start with /listing/
-                },
-              },
-            },
-          ],
-        },
-      },
+      dimensionFilter: hostAndPathFilter("/listing/", "BEGINS_WITH"),
       orderBys: [{ metric: { metricName: "screenPageViews" }, desc: true }],
       limit,
-    },
-    [],
-  );
-
-  return rows.map((row: any) => ({
-    path: row.dimensionValues?.[0]?.value || "",
-    title: row.dimensionValues?.[1]?.value || "Unknown",
-    views: Number.parseInt(row.metricValues?.[0]?.value || "0", 10),
-    activeUsers: Number.parseInt(row.metricValues?.[1]?.value || "0", 10),
-  }));
+    });
+    return rows.map((row: any) => ({
+      path: row.dimensionValues?.[0]?.value || "",
+      title: row.dimensionValues?.[1]?.value || "Unknown",
+      views: int(row.metricValues?.[0]?.value),
+      activeUsers: int(row.metricValues?.[1]?.value),
+    }));
+  });
 }
 
 /**
  * Traffic Sources Summary
  */
-export async function getTrafficSources(
+export function getTrafficSources(
   days = 30,
   limit = 5,
   path?: string,
-): Promise<TrafficSource[]> {
-  const request: any = {
-    dateRanges: [{ startDate: `${days}daysAgo`, endDate: "today" }],
-    dimensions: [{ name: "sessionSourceMedium" }],
-    metrics: [{ name: "sessions" }],
-    orderBys: [{ metric: { metricName: "sessions" }, desc: true }],
-    limit,
-  };
-
-  if (path) {
-    request.dimensionFilter = {
-      andGroup: {
-        expressions: [
-          {
-            filter: {
-              fieldName: "hostName",
-              stringFilter: {
-                matchType: "EXACT",
-                value: "directory.childactor101.com",
-              },
-            },
-          },
-          {
-            filter: {
-              fieldName: "pagePath",
-              stringFilter: { matchType: "EXACT", value: path },
-            },
-          },
-        ],
-      },
-    };
-  } else {
-    request.dimensionFilter = {
-      filter: {
-        fieldName: "hostName",
-        stringFilter: {
-          matchType: "EXACT",
-          value: "directory.childactor101.com",
-        },
-      },
-    };
-  }
-
-  const rows = await queryGa4(request, []);
-
-  return rows.map((row: any) => ({
-    sourceMedium: row.dimensionValues?.[0]?.value || "direct / (none)",
-    sessions: Number.parseInt(row.metricValues?.[0]?.value || "0", 10),
-  }));
+): Promise<GaResult<TrafficSource[]>> {
+  return safe(async () => {
+    const rows = await runGa4Report({
+      dateRanges: dateRange(days),
+      dimensions: [{ name: "sessionSourceMedium" }],
+      metrics: [{ name: "sessions" }],
+      orderBys: [{ metric: { metricName: "sessions" }, desc: true }],
+      limit,
+      dimensionFilter: path ? hostAndPathFilter(path) : hostFilter(),
+    });
+    return rows.map((row: any) => ({
+      sourceMedium: row.dimensionValues?.[0]?.value || "direct / (none)",
+      sessions: int(row.metricValues?.[0]?.value),
+    }));
+  });
 }
 
 /**
  * Date-based trend data
  */
-export async function getTrafficTrend(
+export function getTrafficTrend(
   days = 30,
   path?: string,
-): Promise<TrendData[]> {
-  const request: any = {
-    dateRanges: [{ startDate: `${days}daysAgo`, endDate: "today" }],
-    dimensions: [{ name: "date" }],
-    metrics: [{ name: "screenPageViews" }, { name: "activeUsers" }],
-    orderBys: [{ dimension: { dimensionName: "date" }, desc: false }],
-  };
-
-  if (path) {
-    request.dimensionFilter = {
-      andGroup: {
-        expressions: [
-          {
-            filter: {
-              fieldName: "hostName",
-              stringFilter: {
-                matchType: "EXACT",
-                value: "directory.childactor101.com",
-              },
-            },
-          },
-          {
-            filter: {
-              fieldName: "pagePath",
-              stringFilter: { matchType: "EXACT", value: path },
-            },
-          },
-        ],
-      },
-    };
-  } else {
-    request.dimensionFilter = {
-      filter: {
-        fieldName: "hostName",
-        stringFilter: {
-          matchType: "EXACT",
-          value: "directory.childactor101.com",
-        },
-      },
-    };
-  }
-
-  const rows = await queryGa4(request, []);
-
-  return rows.map((row: any) => {
-    // Format YYYYMMDD to YYYY-MM-DD
-    const rawDate = row.dimensionValues?.[0]?.value || "";
-    const formattedDate =
-      rawDate.length === 8
-        ? `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`
-        : rawDate;
-
-    return {
-      date: formattedDate,
-      views: Number.parseInt(row.metricValues?.[0]?.value || "0", 10),
-      users: Number.parseInt(row.metricValues?.[1]?.value || "0", 10),
-    };
+): Promise<GaResult<TrendData[]>> {
+  return safe(async () => {
+    const rows = await runGa4Report({
+      dateRanges: dateRange(days),
+      dimensions: [{ name: "date" }],
+      metrics: [{ name: "screenPageViews" }, { name: "activeUsers" }],
+      orderBys: [{ dimension: { dimensionName: "date" }, desc: false }],
+      dimensionFilter: path ? hostAndPathFilter(path) : hostFilter(),
+    });
+    return rows.map((row: any) => {
+      // Format YYYYMMDD to YYYY-MM-DD
+      const rawDate = row.dimensionValues?.[0]?.value || "";
+      const formattedDate =
+        rawDate.length === 8
+          ? `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`
+          : rawDate;
+      return {
+        date: formattedDate,
+        views: int(row.metricValues?.[0]?.value),
+        users: int(row.metricValues?.[1]?.value),
+      };
+    });
   });
 }
 
 /**
  * Get metrics for a specific vendor path
  */
-export async function getVendorPageMetrics(
+export function getVendorPageMetrics(
   path: string,
   days = 30,
-): Promise<{ views: number; users: number }> {
-  const rows = await queryGa4(
-    {
-      dateRanges: [{ startDate: `${days}daysAgo`, endDate: "today" }],
+): Promise<GaResult<{ views: number; users: number }>> {
+  return safe(async () => {
+    const rows = await runGa4Report({
+      dateRanges: dateRange(days),
       dimensions: [{ name: "pagePath" }],
       metrics: [{ name: "screenPageViews" }, { name: "activeUsers" }],
-      dimensionFilter: {
-        andGroup: {
-          expressions: [
-            {
-              filter: {
-                fieldName: "hostName",
-                stringFilter: {
-                  matchType: "EXACT",
-                  value: "directory.childactor101.com",
-                },
-              },
-            },
-            {
-              filter: {
-                fieldName: "pagePath",
-                stringFilter: { matchType: "EXACT", value: path },
-              },
-            },
-          ],
-        },
-      },
-    },
-    [],
-  );
-
-  if (!rows || rows.length === 0) {
-    return { views: 0, users: 0 };
-  }
-
-  const row = rows[0];
-  return {
-    views: Number.parseInt(row.metricValues?.[0]?.value || "0", 10),
-    users: Number.parseInt(row.metricValues?.[1]?.value || "0", 10),
-  };
+      dimensionFilter: hostAndPathFilter(path),
+    });
+    if (rows.length === 0) return { views: 0, users: 0 };
+    return {
+      views: int(rows[0].metricValues?.[0]?.value),
+      users: int(rows[0].metricValues?.[1]?.value),
+    };
+  });
 }
+
+export { DIRECTORY_HOST };

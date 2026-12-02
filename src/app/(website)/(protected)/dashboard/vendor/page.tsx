@@ -64,7 +64,8 @@ export default async function VendorDashboard({
 
   // 18A: Visibility Anxiety - Calculate relative position for primary listing
   let positionData = null;
-  let gaMetrics = { views: 0, users: 0 };
+  // null = GA unavailable (shown as "—"), never presented as zero visits
+  let gaMetrics: { views: number; users: number } | null = null;
   let gaTrend: any[] = [];
   let gaSources: any[] = [];
   if (vendorListings.length > 0) {
@@ -82,17 +83,15 @@ export default async function VendorDashboard({
     // Run Supabase data and GA data checks in parallel
     const [pos, ga, trend, sources] = await Promise.all([
       getVendorPosition(primaryListing.id, categoryName),
-      path
-        ? getVendorPageMetrics(path)
-        : Promise.resolve({ views: 0, users: 0 }),
-      path ? getTrafficTrend(30, path) : Promise.resolve([]),
-      path ? getTrafficSources(30, 5, path) : Promise.resolve([]),
+      path ? getVendorPageMetrics(path) : Promise.resolve(null),
+      path ? getTrafficTrend(30, path) : Promise.resolve(null),
+      path ? getTrafficSources(30, 5, path) : Promise.resolve(null),
     ]);
 
     positionData = pos;
-    gaMetrics = ga;
-    gaTrend = trend;
-    gaSources = sources;
+    gaMetrics = ga?.ok ? ga.data : null;
+    gaTrend = trend?.ok ? trend.data : [];
+    gaSources = sources?.ok ? sources.data : [];
   }
 
   return (
@@ -230,7 +229,7 @@ export default async function VendorDashboard({
                   GA4 Impressions (30d)
                 </dt>
                 <dd className="text-2xl font-bold text-blue-300 mt-1">
-                  {gaMetrics.views}
+                  {gaMetrics ? gaMetrics.views : "—"}
                 </dd>
               </div>
               <div className="bg-slate-800/50 p-3 rounded-lg border border-slate-700">
@@ -239,7 +238,7 @@ export default async function VendorDashboard({
                   Unique Visitors (30d)
                 </dt>
                 <dd className="text-2xl font-bold text-purple-300 mt-1">
-                  {gaMetrics.users}
+                  {gaMetrics ? gaMetrics.users : "—"}
                 </dd>
               </div>
               <div>

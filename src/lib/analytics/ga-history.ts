@@ -70,6 +70,24 @@ export interface HistoricalReport {
   }>;
 }
 
+
+/** GA4 allows ~10 concurrent requests per property; stay well under it. */
+const MAX_CONCURRENT = 4;
+let active = 0;
+const waiting: Array<() => void> = [];
+async function run(request: any): Promise<any[]> {
+  if (active >= MAX_CONCURRENT) {
+    await new Promise<void>((resolve) => waiting.push(resolve));
+  }
+  active += 1;
+  try {
+    return await runGa4Report(request);
+  } finally {
+    active -= 1;
+    waiting.shift()?.();
+  }
+}
+
 const num = (v?: string | null) => {
   const n = Number.parseFloat(v ?? "0");
   return Number.isFinite(n) ? n : 0;
@@ -101,7 +119,7 @@ function totalsFromRows(rows: any[]): Totals {
 }
 
 async function earliestTraffic(withHostFilter: boolean): Promise<string | null> {
-  const rows = await runGa4Report({
+  const rows = await run({
     dateRanges: [{ startDate: "2020-01-01", endDate: "today" }],
     dimensions: [{ name: "date" }],
     metrics: [{ name: "sessions" }],
@@ -144,14 +162,14 @@ export async function buildHistoricalReport(opts: {
   ] = await Promise.all([
     earliestTraffic(true),
     earliestTraffic(false),
-    runGa4Report({
+    run({
       dateRanges,
       dimensions: [{ name: "yearMonth" }],
       metrics: METRICS_FULL,
       dimensionFilter: hostFilter(),
       orderBys: [{ dimension: { dimensionName: "yearMonth" } }],
     }),
-    runGa4Report({
+    run({
       dateRanges,
       dimensions: [{ name: "yearMonth" }],
       metrics: METRICS_FULL,
@@ -159,13 +177,13 @@ export async function buildHistoricalReport(opts: {
       orderBys: [{ dimension: { dimensionName: "yearMonth" } }],
     }),
     // No dimensions => users are de-duplicated across the whole period
-    runGa4Report({ dateRanges, metrics: METRICS_FULL, dimensionFilter: hostFilter() }),
-    runGa4Report({
+    run({ dateRanges, metrics: METRICS_FULL, dimensionFilter: hostFilter() }),
+    run({
       dateRanges,
       metrics: METRICS_FULL,
       dimensionFilter: hostAndPathFilter(categoryPath),
     }),
-    runGa4Report({
+    run({
       dateRanges,
       dimensions: [{ name: "sessionSourceMedium" }],
       metrics: [{ name: "sessions" }, { name: "totalUsers" }],
@@ -173,7 +191,7 @@ export async function buildHistoricalReport(opts: {
       orderBys: [{ metric: { metricName: "sessions" }, desc: true }],
       limit: 15,
     }),
-    runGa4Report({
+    run({
       dateRanges,
       dimensions: [{ name: "sessionSourceMedium" }],
       metrics: [{ name: "sessions" }],
@@ -181,7 +199,7 @@ export async function buildHistoricalReport(opts: {
       orderBys: [{ metric: { metricName: "sessions" }, desc: true }],
       limit: 10,
     }),
-    runGa4Report({
+    run({
       dateRanges,
       dimensions: [{ name: "pagePath" }],
       metrics: [
@@ -193,7 +211,7 @@ export async function buildHistoricalReport(opts: {
       orderBys: [{ metric: { metricName: "screenPageViews" }, desc: true }],
       limit: 10000,
     }),
-    runGa4Report({
+    run({
       dateRanges,
       dimensions: [{ name: "yearMonth" }, { name: "pagePath" }],
       metrics: [{ name: "screenPageViews" }, { name: "totalUsers" }],

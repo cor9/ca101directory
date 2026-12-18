@@ -137,7 +137,7 @@ follow-up.
 
 | Listing | Finding | Proposal |
 |---|---|---|
-| Gloria Garayua Coaching | Founding Pro, not Featured; submit form says "Top priority placement"; the other four Founding Pro are all Featured | Set `featured = true` (**needs approval**, not applied) |
+| Gloria Garayua Coaching | Founding Pro, not Featured; owner reports she canceled | Leave as is (owner decision, 2026-12-18); no Featured grant, no downgrade |
 | Tinpo Lee | Pro, not comped, no Stripe customer/session; claimed 2026-06-29; Pro in the Dec 2 backup | Preserve; likely manual grant. Do not downgrade |
 | Reader 101 | Pro, unclaimed, no owner, email matches admin | Preserve |
 | Prep101, Youth Training Program | Admin-owned Pro, not Featured | Preserve |
@@ -204,7 +204,7 @@ not current expiry, renewal terms or cancellation status.
 | Rena Durham | $199 | Rena Durham Photography | Pro, owner and billing profile match; **Featured set (section 3)** |
 | Dina Konovalov | $199 | Dina K Photography | same; **Featured set** |
 | Vanie (Poyey Photography) | $199 | Vanie Poyey Photography | same; **Featured set** |
-| Gloria Garayua | $199 | Gloria Garayua Coaching (Founding Pro, owner gloriagarayua@gmail.com) | Paid, so Featured entitlement is supported. Proposed: `featured = true` (not applied, awaiting approval). Her profile has no Stripe customer id (paid under the earlier founding flow), so no automatic link exists |
+| Gloria Garayua | $199 | Gloria Garayua Coaching (Founding Pro, owner gloriagarayua@gmail.com) | Paid $199, but the owner reports she **canceled her membership** (2026-12-18). Decision: leave the record unchanged (Founding Pro, not Featured); no Featured grant, no downgrade. Revisit once the Stripe period-end date and whether the founding deal was recurring are known. Her profile has no Stripe customer id (paid under the earlier founding flow), so no automatic link exists |
 | Sarah Gaboury, Amber J Bohac, Marliese Allen, Jenn Boyce | $199 each | Real Actor's Lab, Actorsite, Marliese Marie, The Hollywood Prep | Already Founding Pro and Featured: consistent |
 | Christiansen Acting Academy | $101 | The Christiansen Acting Academy (Diane Christiansen), a20166b7... | Founding Standard, `is_claimed` true but `owner_id` null; listing email actupdi@gmail.com matches no profile. Payment supports the paid plan. Proposed: keep Founding Standard (price point differs from Pro); fix ownership by linking it when she signs in or via an approved admin transfer; do not change plan or Featured |
 | Andrew Lee | $101 | **Not identified** | No profile or listing has "Andrew" in name or email. Not associated by name. Candidate only: Tinpo Lee (Pro, claimed 2026-06-29, no Stripe customer on his profile); that link rests on the surname alone and is NOT accepted. Needs the Stripe customer email or customer id: match it against `profiles.email`, `listings.email` and `profiles.stripe_customer_id` |

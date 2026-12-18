@@ -1,3 +1,4 @@
+import { PRO_ANNUAL_PRICE, PRO_ANNUAL_PRICE_PER_YEAR } from "@/config/pricing";
 import { auth } from "@/auth";
 import { PricingFaq } from "@/components/pricing/pricing-faq";
 import { siteConfig } from "@/config/site";
@@ -8,7 +9,7 @@ import Link from "next/link";
 export const metadata = constructMetadata({
   title: "Pricing Plans - List Your Business | Child Actor 101 Vendor Directory",
   description:
-    "Choose between a Free Listing or a Pro Listing for $399/year. Get real visibility in the Child Actor 101 Vendor Directory with simple annual pricing.",
+    `Choose between a Free Listing or a Pro Listing for ${PRO_ANNUAL_PRICE_PER_YEAR}. Get real visibility in the Child Actor 101 Vendor Directory with simple annual pricing.`,
   canonicalUrl: `${siteConfig.url}/pricing`,
 });
 
@@ -117,7 +118,7 @@ export default async function PricingPage() {
             </div>
 
             <div className="mt-6 flex items-end gap-2">
-              <span className="text-4xl font-bold text-zinc-900">$399</span>
+              <span className="text-4xl font-bold text-zinc-900">{PRO_ANNUAL_PRICE}</span>
               <span className="pb-1 text-sm text-zinc-500">/ year</span>
             </div>
             <p className="mt-2 text-sm text-zinc-700">

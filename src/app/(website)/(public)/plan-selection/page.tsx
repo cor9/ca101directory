@@ -1,5 +1,6 @@
 "use client";
 
+import { PRO_ANNUAL_PRICE } from "@/config/pricing";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
@@ -137,7 +138,7 @@ export default function PlanSelectionPage() {
         {/* Pro Plan */}
         <div className="border-2 border-primary rounded-lg p-8 bg-white shadow-lg text-center">
           <h3 className="text-2xl font-bold mb-4 text-zinc-900">Pro Listing</h3>
-          <p className="text-lg mb-2 font-semibold text-zinc-900">$399 / year</p>
+          <p className="text-lg mb-2 font-semibold text-zinc-900">{PRO_ANNUAL_PRICE} / year</p>
           <p className="text-sm text-zinc-900 mb-6">
             Featured placement, priority support, advanced analytics, and
             unlimited active event postings.

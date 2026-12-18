@@ -1,6 +1,6 @@
 export const ATTRIBUTION_WINDOW_DAYS = 90;
 
-export const PRO_ANNUAL_PRICE_CENTS = 39900; // $399/year — reference only,
+export { PRO_ANNUAL_PRICE_CENTS } from "@/config/pricing"; // $399/year (config/pricing.ts) — reference only,
 // never used as the ledger amount; sale_amount_cents always comes from the
 // actual Stripe event. If they disagree, log a price-drift warning.
 

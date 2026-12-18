@@ -1,3 +1,4 @@
+import { PRO_ANNUAL_PRICE_PER_YEAR } from "@/config/pricing";
 import type { FAQConfig } from "@/types";
 import { siteConfig } from "./site";
 
@@ -13,7 +14,7 @@ export const faqConfig: FAQConfig = {
       id: "item-2",
       question: "What is the difference between Free and Pro?",
       answer:
-        "A Free Listing gives you a searchable directory profile with your basic business information and 1 active event posting. Pro is our premium annual plan at $399/year and adds stronger visibility, enhanced profile presentation, unlimited active event postings, and premium placement benefits for established vendors.",
+        `A Free Listing gives you a searchable directory profile with your basic business information and 1 active event posting. Pro is our premium annual plan at ${PRO_ANNUAL_PRICE_PER_YEAR} and adds stronger visibility, enhanced profile presentation, unlimited active event postings, and premium placement benefits for established vendors.`,
     },
     {
       id: "item-3",

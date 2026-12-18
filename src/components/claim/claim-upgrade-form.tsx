@@ -1,5 +1,6 @@
 "use client";
 
+import { PRO_ANNUAL_PRICE_PER_YEAR, PRO_ANNUAL_PRICE_USD } from "@/config/pricing";
 import { Badge } from "@/components/ui/badge";
 import { BauhausButton } from "@/components/ui/bauhaus-card";
 import { Button } from "@/components/ui/button";
@@ -23,7 +24,7 @@ interface ClaimUpgradeFormProps {
 
 const PRO_PLAN = {
   name: "Pro",
-  price: 399,
+  price: PRO_ANNUAL_PRICE_USD,
   description: "Best for growing businesses",
   features: [
     "Featured placement",
@@ -190,7 +191,7 @@ export function ClaimUpgradeForm({ listing }: ClaimUpgradeFormProps) {
 
             <div className="mt-6 flex items-center justify-center">
               <BauhausButton onClick={handleUpgradeToPro} disabled={isLoading}>
-                Upgrade to Pro — $399/year
+                Upgrade to Pro — {PRO_ANNUAL_PRICE_PER_YEAR}
               </BauhausButton>
             </div>
           </CardContent>

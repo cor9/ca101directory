@@ -1,3 +1,4 @@
+import { PRO_ANNUAL_PRICE } from "@/config/pricing";
 import { ArrowLeft, Check, Star, X, Zap } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -225,7 +226,7 @@ export default function PricingPlansPage() {
           Save with Annual Plans
         </h2>
         <p className="text-lg text-paper mb-4">
-          Pay annually and save 2 months!
+          Pay annually and save!
         </p>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-2xl mx-auto">
           <div className="bg-surface rounded-lg p-4">
@@ -238,9 +239,12 @@ export default function PricingPlansPage() {
           <div className="bg-surface rounded-lg p-4 border-2 border-brand-blue">
             <p className="text-sm text-[#1E1F23] mb-1">Pro Annual</p>
             <p className="text-2xl font-bold text-[#1E1F23]">
-              $500<span className="text-sm text-[#1E1F23]">/year</span>
+              {PRO_ANNUAL_PRICE}
+              <span className="text-sm text-[#1E1F23]">/year</span>
             </p>
-            <p className="text-xs text-[#1E1F23] font-semibold">Save $100</p>
+            <p className="text-xs text-[#1E1F23] font-semibold">
+              Billed annually
+            </p>
           </div>
         </div>
       </div>

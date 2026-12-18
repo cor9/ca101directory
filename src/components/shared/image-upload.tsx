@@ -14,6 +14,10 @@ interface ImageUploadProps {
   currentImageUrl?: string;
   onUploadChange: (status: { isUploading: boolean; imageId?: string }) => void;
   type: "icon" | "image";
+  /** Listing the image belongs to. Required when editing an existing listing. */
+  listingId?: string;
+  /** Used only when there is no listing yet (submit/create) or for events. */
+  purpose?: "new-listing" | "event";
 }
 
 /**
@@ -24,6 +28,8 @@ export default function ImageUpload({
   currentImageUrl = null,
   onUploadChange,
   type = "image",
+  listingId,
+  purpose,
 }: ImageUploadProps) {
   const [uploading, setUploading] = useState<boolean>(false);
   const [imageUrl, setImageUrl] = useState<string | null>(currentImageUrl);
@@ -44,6 +50,8 @@ export default function ImageUpload({
       const formData = new FormData();
       formData.append("file", processed);
       formData.append("businessSlug", "logo");
+      formData.append("purpose", listingId ? "listing" : (purpose ?? "new-listing"));
+      if (listingId) formData.append("listingId", listingId);
 
       const response = await fetch("/api/upload", {
         method: "POST",

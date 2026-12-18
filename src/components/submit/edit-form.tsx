@@ -403,7 +403,7 @@ export function EditForm({ listing, categories }: EditFormProps) {
         <div className="space-y-2">
           <Label>Profile Image</Label>
           <div className="h-48 border-2 border-dashed border-gray-300 rounded-lg">
-            <ImageUpload
+            <ImageUpload listingId={listing.id}
               currentImageUrl={formData.imageId}
               onUploadChange={(status) => {
                 setIsImageUploading(status.isUploading);
@@ -422,7 +422,7 @@ export function EditForm({ listing, categories }: EditFormProps) {
           listing.comped) && (
           <div className="space-y-2">
             <Label>Gallery Images</Label>
-            <GalleryUpload
+            <GalleryUpload listingId={listing.id}
               maxImages={4}
               currentImages={galleryImages}
               onImagesChange={setGalleryImages}

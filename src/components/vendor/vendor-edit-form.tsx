@@ -701,7 +701,7 @@ export function VendorEditForm({
       <div className="space-y-2">
         <Label>Logo (one image)</Label>
         <div className="h-32 border-2 border-dashed border-gray-300 rounded-lg">
-          <ImageUpload
+          <ImageUpload listingId={listing.id}
             currentImageUrl={logoUrl}
             onUploadChange={(status) => {
               setIsLogoUploading(status.isUploading);
@@ -724,7 +724,7 @@ export function VendorEditForm({
         <div className="space-y-2">
           <Label>Profile Image</Label>
           <div className="h-48 border-2 border-dashed border-gray-300 rounded-lg">
-            <ImageUpload
+            <ImageUpload listingId={listing.id}
               currentImageUrl={profileImageId}
               onUploadChange={(status) => {
                 setIsImageUploading(status.isUploading);
@@ -782,7 +782,7 @@ export function VendorEditForm({
             position). Your main photo, shown on directory cards, is the
             Profile Image field above.
           </p>
-          <GalleryUpload
+          <GalleryUpload listingId={listing.id}
             maxImages={hasProAccess ? 12 : 6}
             currentImages={galleryImages}
             onImagesChange={setGalleryImages}

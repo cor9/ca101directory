@@ -386,7 +386,7 @@ export function AdminCreateForm({ onFinished }: AdminCreateFormProps) {
             Profile Image
           </Label>
           <div className="h-48 border-2 border-dashed border-border-subtle rounded-lg overflow-hidden">
-            <ImageUpload
+            <ImageUpload purpose="new-listing"
               currentImageUrl={profileImageUrl}
               onUploadChange={(status) => {
                 setIsImageUploading(status.isUploading);

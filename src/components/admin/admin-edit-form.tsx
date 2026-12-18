@@ -673,7 +673,7 @@ export function AdminEditForm({ listing, onFinished }: AdminEditFormProps) {
                 " Required for Standard/Pro plans."}
             </p>
             <div className="h-48 border-2 border-dashed border-gray-300 rounded-lg">
-              <ImageUpload
+              <ImageUpload listingId={listing.id}
                 currentImageUrl={profileImageUrl}
                 onUploadChange={(status) => {
                   setIsImageUploading(status.isUploading);
@@ -696,7 +696,7 @@ export function AdminEditForm({ listing, onFinished }: AdminEditFormProps) {
             <p className="block text-sm font-medium text-ink mb-2">
               Gallery Images
             </p>
-            <GalleryUpload
+            <GalleryUpload listingId={listing.id}
               maxImages={12}
               currentImages={galleryImages}
               onImagesChange={(images) => {

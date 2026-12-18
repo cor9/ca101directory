@@ -1386,7 +1386,7 @@ export function SupabaseSubmitForm({
           {canEditProfileImage ? (
             <>
               <div className="h-48 rounded-lg border-2 border-dashed border-border-subtle bg-bg-dark-3">
-                <ImageUpload
+                <ImageUpload listingId={existingListing?.id}
                   currentImageUrl={formData.imageId}
                   onUploadChange={(status) => {
                     setIsImageUploading(status.isUploading);
@@ -1431,7 +1431,7 @@ export function SupabaseSubmitForm({
           </div>
           {canEditGallery ? (
             <>
-              <GalleryUpload
+              <GalleryUpload listingId={existingListing?.id}
                 maxImages={getMaxGalleryImages()}
                 currentImages={galleryImages}
                 onImagesChange={setGalleryImages}

@@ -279,7 +279,7 @@ export function EventForm({
         <div className="space-y-2">
           <Label>Event Image</Label>
           <div className="h-48 border-2 border-dashed border-border-subtle rounded-lg overflow-hidden bg-bg-3">
-            <ImageUpload
+            <ImageUpload purpose="event"
               currentImageUrl={imageUrl}
               onUploadChange={(status) => {
                 setIsUploading(status.isUploading);

@@ -10,6 +10,7 @@ export interface UploadResult {
 export async function uploadLogoToSupabase(
   file: File,
   businessSlug?: string,
+  listingId?: string,
 ): Promise<UploadResult> {
   try {
     // Validate file size (200KB limit for fast loading)
@@ -35,6 +36,9 @@ export async function uploadLogoToSupabase(
     if (businessSlug) {
       formData.append("businessSlug", businessSlug);
     }
+
+    formData.append("purpose", listingId ? "listing" : "new-listing");
+    if (listingId) formData.append("listingId", listingId);
 
     // Upload via API route
     const response = await fetch("/api/upload", {

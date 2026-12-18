@@ -262,7 +262,7 @@ export function EditForm({ item, tagList, categoryList }: EditFormProps) {
                       </FormLabel>
                       <FormControl>
                         <div className="mt-4 w-full h-[370px]">
-                          <ImageUpload
+                          <ImageUpload listingId={item._id}
                             onUploadChange={handleUploadIconChange}
                             currentImageUrl={
                               item.icon ? urlForImage(item.icon).src : ""
@@ -291,7 +291,7 @@ export function EditForm({ item, tagList, categoryList }: EditFormProps) {
                     </FormLabel>
                     <FormControl>
                       <div className="mt-4 w-full h-[370px]">
-                        <ImageUpload
+                        <ImageUpload listingId={item._id}
                           onUploadChange={handleUploadChange}
                           currentImageUrl={urlForImage(item.image).src}
                           type="image"

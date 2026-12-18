@@ -73,7 +73,8 @@
     "analyze": "cross-env ANALYZE=true next build",
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build",
-    "test:cache-invalidation": "tsx scripts/test-cache-invalidation.ts"
+    "test:cache-invalidation": "tsx scripts/test-cache-invalidation.ts",
+    "test:upload-authorization": "tsx scripts/test-upload-authorization.ts"
   },
   "dependencies": {
     "@ai-sdk/deepseek": "^0.1.0",

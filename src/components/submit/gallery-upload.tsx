@@ -12,6 +12,8 @@ interface GalleryUploadProps {
   currentImages: string[];
   onImagesChange: (images: string[]) => void;
   onUploadingChange: (uploading: boolean) => void;
+  /** Listing the images belong to; omit only when creating a new listing. */
+  listingId?: string;
 }
 
 export function GalleryUpload({
@@ -19,6 +21,7 @@ export function GalleryUpload({
   currentImages,
   onImagesChange,
   onUploadingChange,
+  listingId,
 }: GalleryUploadProps) {
   const [uploadingFiles, setUploadingFiles] = useState<Set<number>>(new Set());
 
@@ -61,6 +64,8 @@ export function GalleryUpload({
           const formData = new FormData();
           formData.append("file", cropped);
           formData.append("businessSlug", "gallery");
+          formData.append("purpose", listingId ? "listing" : "new-listing");
+          if (listingId) formData.append("listingId", listingId);
 
           const response = await fetch("/api/upload", {
             method: "POST",
@@ -91,7 +96,7 @@ export function GalleryUpload({
       onImagesChange(newImages);
       onUploadingChange(false);
     },
-    [currentImages, maxImages, onImagesChange, onUploadingChange],
+    [currentImages, maxImages, onImagesChange, onUploadingChange, listingId],
   );
 
   // Helpers: center-crop an image file to target aspect and size

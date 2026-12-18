@@ -193,3 +193,26 @@ listings count as "best matches"; after storage hardening, test uploads once.
   Stripe access. If TOP3CITY is "once", renewal bills $399.
 - The unidentified failed $199 charge must be checked in Stripe.
 - Legacy plan cards on `/help/pricing-plans` remain.
+
+## 12. Stripe payment evidence (owner-verified in the Stripe dashboard, 2026-12-17)
+
+The owner personally verified these in Stripe. Screenshots prove successful payments only,
+not current expiry, renewal terms or cancellation status.
+
+| Customer | Amount | Directory record | Finding |
+|---|---|---|---|
+| Rena Durham | $199 | Rena Durham Photography | Pro, owner and billing profile match; **Featured set (section 3)** |
+| Dina Konovalov | $199 | Dina K Photography | same; **Featured set** |
+| Vanie (Poyey Photography) | $199 | Vanie Poyey Photography | same; **Featured set** |
+| Gloria Garayua | $199 | Gloria Garayua Coaching (Founding Pro, owner gloriagarayua@gmail.com) | Paid, so Featured entitlement is supported. Proposed: `featured = true` (not applied, awaiting approval). Her profile has no Stripe customer id (paid under the earlier founding flow), so no automatic link exists |
+| Sarah Gaboury, Amber J Bohac, Marliese Allen, Jenn Boyce | $199 each | Real Actor's Lab, Actorsite, Marliese Marie, The Hollywood Prep | Already Founding Pro and Featured: consistent |
+| Christiansen Acting Academy | $101 | The Christiansen Acting Academy (Diane Christiansen), a20166b7... | Founding Standard, `is_claimed` true but `owner_id` null; listing email actupdi@gmail.com matches no profile. Payment supports the paid plan. Proposed: keep Founding Standard (price point differs from Pro); fix ownership by linking it when she signs in or via an approved admin transfer; do not change plan or Featured |
+| Andrew Lee | $101 | **Not identified** | No profile or listing has "Andrew" in name or email. Not associated by name. Candidate only: Tinpo Lee (Pro, claimed 2026-06-29, no Stripe customer on his profile); that link rests on the surname alone and is NOT accepted. Needs the Stripe customer email or customer id: match it against `profiles.email`, `listings.email` and `profiles.stripe_customer_id` |
+
+The 18 Stripe results include one unidentified failed $199 subscription creation; identify
+its customer email in Stripe before deciding anything.
+
+The three photographer corrections satisfied the stated conditions at re-check on
+2026-12-18: plan Pro, owner matches the paying profile, `comped` false, no cancellation or
+refund evidence in the database. Public badges render from `featured`; the preview shows the
+Featured badge and ranking, and production shows it after the cache refresh described in section 1.

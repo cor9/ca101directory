@@ -308,3 +308,57 @@ Subscription tracking migration applied (additive): `listings.stripe_subscriptio
 nullable) and partial index `idx_listings_stripe_subscription_id`. Before: no such column or
 index (listings had only stripe_plan_id, stripe_session_id). After: 1044 rows, 0 populated.
 Rollback in the migration file. Backfill, webhook verification and reconciliation not run.
+
+## 18. Stripe identifications and follow-up (2026-12-18)
+
+Owner-supplied Stripe facts; this environment has no Stripe access, so none were independently re-verified.
+
+**Andrew Lee = Tinpo Lee.** Stripe customer "Andrew Lee", hello@tinpolee.com (exact match to the
+directory listing and owner profile), $101, "Founding Standard Vendor Listing", subscription
+sub_1TnoAiBqTvwy9ZuSkmQLeks8, price price_1SFVS5BqTvwy9ZuSJvn0dykd, ZIP 90266.
+Directory: listing b617dd72... is **Pro** (not comped, not Featured); owner profile has no
+`stripe_customer_id`/`subscription_plan`; listing has no Stripe ids.
+- Listing was created 2026-06-25 19:00 UTC (24 min after his account) already at plan Pro; `updated_at`
+  never changed; claimed through the normal claim flow on 2026-06-29. Only the Stripe webhook writes the
+  profile's Stripe fields, and they are empty, so the purchase did not go through the app's Pro checkout
+  (consistent with a Founding Standard payment link). The Pro value was therefore set directly
+  (admin or import) at creation, not by fulfillment.
+- Verdict: the data cannot say whether Pro was an intentional complimentary upgrade or a discrepancy.
+  Entitlement actually purchased: Founding Standard ($101). Pro is above it, Featured is not set.
+  **No change made; owner decision needed** (keep as an intentional upgrade, record it as comped, or
+  move to Founding Standard). Backfill note: no subscription id can be auto-linked; he is a candidate for
+  a manual link of sub_1TnoAi... once the owner decides.
+
+**Failed $199 payment = Marliese Marie.** pi_3Ss2GOBqTvwy9ZuS0mVL37Tu, Klarna, failed (automatic
+cancellation), Jan 21 06:20, email marliesecarmona@gmail.com. Directory: Marliese Marie Photography is
+Founding Pro, Featured, owned by that email, profile `stripe_customer_id` cus_TphlKawzjImRWE and
+`subscription_plan` founding_pro. The owner profile was created 2026-01-21 14:23 UTC, three minutes after the
+failure (06:20 Pacific = 14:20 UTC), and the Stripe fields exist only because a successful checkout was
+fulfilled. Conclusion: an unsuccessful first checkout followed by the successful $199 purchase. No change.
+To fully close it, confirm the successful $199 payment belongs to cus_TphlKawzjImRWE.
+
+**The Christiansen Acting Academy.** Stripe customer cus_TEJLECVPWJGKFI, actupdi@gmail.com (matches the
+listing email exactly), customer since 2025-10-13, 3 transactions / $303 net, MRR $16.83. Listing
+a20166b7... had `is_claimed = true` with no owner. With owner approval and after verifying `owner_id` was
+still null, set `is_claimed = false` (guarded update). Before: Founding Standard, comped false, Featured
+false, claimed true, owner null. After: identical except claimed false. Plan and all entitlements are
+unchanged. No account was created and no email was sent. Rollback:
+`update listings set is_claimed = true where id = 'a20166b7-a56b-463f-b38e-690b9e586502';`
+Claim link: signed with the production secret, so it is generated from the admin CRM ("claim links"
+action, `adminGetClaimLinks`) and sent by the owner directly; the claim flow then verifies the signed
+token and the signed-in user. MRR $16.83 is ~$202/year, i.e. possibly two $101 subscriptions: check Stripe
+for a duplicate or second listing.
+
+## 19. Read-only reconciliation (database only, 2026-12-18 after changes)
+
+- Paid-tier listings not Featured (Live): Child Actor 101 (comped), Youth Training Program, Prep101
+  (internal admin-owned), Gloria Garayua (canceled, preserved), Reader 101, Tinpo Lee (see above): all
+  intentionally preserved; no proposed corrections.
+- Featured but not Pro/Founding Pro: none.
+- Owners with a Stripe customer on a non-paid plan: none.
+- `stripe_subscription_id` populated: 0 (migration applied, backfill pending).
+- Non-canonical plan labels: 291 (290 `free`, 1 `founding-standard`), unapplied normalization.
+- Claimed without owner: none (was Christiansen). Owned but unclaimed: 9 Free listings, the admin
+  placeholder account (Actor's Cartel, David Genik, Demo Reels For Actors, Helen Gordon, Loren Chadima,
+  SpinLA, Stone Acting Studio, Super Awesome Creators, Virtuous Voices).
+- Stripe-verified reconciliation (`--stripe --failed`) still needs the production Stripe key.

@@ -1,4 +1,4 @@
-import { compareDefaultRank } from "@/lib/listing-ranking";
+import { makeDefaultRankComparator, rotationSeed } from "@/lib/listing-ranking";
 import { getCategories, getCategoryIconsMap } from "@/data/categories";
 import {
   type Listing,
@@ -395,7 +395,13 @@ export async function getItems({
     } else if (isDefaultSort) {
       // Photo listings > placeholder cards, then Featured > Pro > Standard > Free
       // (see lib/listing-ranking.ts)
-      filteredListings.sort(compareDefaultRank);
+      // Featured first (even without a photo), then photo/tier, with a daily
+      // per-market rotation among equally ranked Featured listings.
+      filteredListings.sort(
+        makeDefaultRankComparator({
+          rotationSeed: rotationSeed({ category, state, city, region }),
+        }),
+      );
     } else {
       // Apply requested sorting
       filteredListings.sort((a, b) => {

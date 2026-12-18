@@ -1,143 +1,195 @@
 # Membership audit and repair - December 2026
 
-Status: code repair on branch `repair/membership-entitlements` (tests pass, not deployed).
-No production data was changed. No billing, Stripe, email or deployment action was taken.
+Branch: `repair/membership-entitlements` (pushed to `claude/magical-maxwell-u5il3w`).
+Status: code complete, tests pass, **not deployed to production, not merged to main**.
 
-## Root cause
+Production data changed so far: exactly three `listings.featured` values (section 3), at
+the owner's explicit approval. No billing, Stripe, customer-email, schema or deployment
+action was taken.
 
-Featured placement is advertised as part of Pro (`/pricing`: "Featured placement and
-stronger visibility"; claim-upgrade: "Featured placement"; plan-selection: "Featured
-placement, priority support..."), but **no code path ever sets `listings.featured`** for a
-purchase. `performProFulfillment` (src/lib/billing/webhook-core.ts) set `plan = "Pro"` and
-nothing else. `featured` was only ever set by hand in admin edit.
+## 1. Root cause
 
-Evidence it is not a webhook, ownership, caching or rendering failure:
+Featured placement is advertised as part of Pro (`/pricing`, claim-upgrade, plan-selection)
+but **no code path ever set `listings.featured` on purchase**. `performProFulfillment` set
+`plan = "Pro"` and nothing else. `featured` was only ever set by hand in admin edit.
 
 | Check | Result |
 |---|---|
 | Vercel runtime errors, 7 days | none |
-| Rena / Dina / Vanie rows | `plan = Pro`, owner profile `subscription_plan = Pro` and a `stripe_customer_id` present: the webhook ran and fulfilled each purchase |
-| Same three rows | `featured = false`: the entitlement was never written |
-| Badge code (`ListingCardClient`, `ProfileHeader`, `ListingBadges`) | renders correctly from `featured` |
-| Search (`compareDefaultRank`) | orders by `featured`; rows just never had it |
+| Rena / Dina / Vanie rows | `plan = Pro`, owner profile `subscription_plan = Pro` and `stripe_customer_id` present, so the webhook ran |
+| Same rows | `featured = false`: entitlement never written |
+| Badge components | render correctly from `featured` |
 
-Secondary findings (not the cause of the missing badge):
+Secondary findings:
 
 1. `listings.stripe_subscription_id` does not exist in production (migration
-   `20261017_add_stripe_subscription_tracking.sql` was never applied). Subscription
-   cancellation/expiry therefore cannot map to a listing, so paid Pro never expires
-   automatically. The webhook no-ops safely.
-2. `customer.subscription.updated/deleted` only work if those event types are subscribed
-   on the Stripe webhook endpoint (cannot be verified from code).
-3. `invoice.paid` and `invoice.payment_failed` are deliberate no-ops (renewal state is not
-   tracked; entitlement end relies on `subscription.deleted`).
-4. Photo-first ranking: a Featured listing with no photo sorts below every listing with a
-   photo (intentional so placeholder cards are not at the top). This disadvantages paid
-   members with empty profiles (Dina). Not changed; mitigated by the dashboard prompt.
-5. Storage policies on `listing-images` let any authenticated user update/delete any file,
-   and `category_icons` accepts uploads from anyone. The app does not use these policies
-   (uploads go through `/api/upload` with the service role). Hardening migration proposed.
-6. Pricing copy: $399/yr everywhere except `/help/pricing-plans` ($500/yr, stale). Stripe's
-   real price, the TOP3CITY coupon terms and renewal behavior could not be read (no Stripe
-   access from the audit environment).
+   `20261017_add_stripe_subscription_tracking.sql` unapplied). Cancellations cannot map to a
+   listing, so paid Pro never expires automatically. Handlers no-op safely.
+2. `customer.subscription.updated/deleted` only arrive if subscribed on the Stripe endpoint
+   (not verifiable from code).
+3. `invoice.*` events are deliberate no-ops.
+4. **Public listing cache never expired.** `getPublicListings` uses `unstable_cache` with tag
+   `listings` and no expiry; only `revalidateTag` inside the app cleared it. Admin edits,
+   admin create and the Stripe webhook never revalidated it, so a database change stayed
+   invisible on production until a vendor action happened to refresh it. Observed: production
+   still showed Dina `featured:false` after the DB update, while a fresh preview showed
+   `featured:true` and ranked her first in Boston.
+5. Photo-first ranking pushed Featured listings with no photo below every Free listing with a
+   photo (Dina).
+6. Storage policies let any authenticated user modify any `listing-images` object and let the
+   public insert into `category_icons`.
+7. Pricing copy: `/help/pricing-plans` showed a stale $500/yr.
+8. A replayed old `checkout.session.completed` could re-grant Pro/Featured after cancellation.
 
-## What the repair changes
+## 2. What the branch changes
 
-| File | Change |
+| Area | Change |
 |---|---|
-| `src/config/membership.ts` | `PRO_INCLUDES_FEATURED = true`, documented. Not a per-market cap. |
-| `src/lib/billing/webhook-core.ts` | Pro fulfillment also sets `featured = true`; subscription end sets `featured = false` for the listings it funded. Comped listings and listings with no tracked subscription (founding, manual) are untouched. |
-| `src/app/api/webhook/route.ts` | One structured `membership.fulfilled` log line per fulfillment. |
-| `src/lib/listing-ranking.ts`, `src/data/item-service.ts` | Default comparator extracted unchanged so it can be tested. |
-| `src/lib/billing/reconcile.ts`, `scripts/reconcile-memberships.ts` | Read-only reconciliation, guarded apply, rollback. |
-| `src/components/vendor/portfolio-photos-prompt.tsx`, vendor dashboard, `vendor-edit-form.tsx` | "Add your portfolio photos" card for paid members with no gallery, linking to a `#portfolio-photos` anchor in the editor. |
-| `supabase/migrations/20261218_harden_listing_images_storage.sql` | PROPOSED, not applied. |
+| Entitlement | `PRO_INCLUDES_FEATURED = true` (`src/config/membership.ts`). Fulfillment sets `featured = true`; ending a tracked subscription sets it false. No per-market cap (the 3-per-market limit applies only to the promo offer). Comped, founding and manual listings are never touched by lifecycle events. |
+| Webhook safety | Entitlement is decided from the Stripe subscription's **current** status (retrieved live; entitled = active / trialing / past_due), never from event payload or arrival order. Stale/historical checkout events cannot restore a canceled subscription; duplicates are idempotent; out-of-order events converge; lookup errors return 500 so Stripe retries. Cancellation keeps `stripe_subscription_id` so later replays are recognized. Structured logs: `membership.fulfilled`, `membership.stale_checkout_ignored`, `membership.subscription_sync`. |
+| Checkout | Subscription metadata `{listing_id, vendor_id, plan}` added so future subscriptions map without a backfill. Prices, coupons and terms unchanged. |
+| Cache | Webhook, admin edit and admin create now `revalidateTag` (`listings`, `featured-listings`, `listing:<id>`). The public listing cache also gets a 1-hour expiry as a safety net for out-of-band database changes. |
+| Ranking | `src/lib/listing-ranking.ts`: valid Featured (paid tier above Free) > photo > tier > **deterministic daily rotation among equal Featured** > name > id. Rotation seed = market + Pacific-time date: stable all day, identical across pagination, changes at Pacific midnight, never overrides a photo/tier difference. Keyword relevance ranking is unchanged. A Featured listing without a photo now outranks a Free listing with one. |
+| Tooling | `scripts/reconcile-memberships.ts` and `scripts/backfill-subscription-ids.ts`: dry-run by default, confirm-gated apply, rollback. |
+| Portfolio | Dashboard "Add your portfolio photos" prompt for paid members with an empty gallery; editor helper text explaining gallery vs Profile Image and that there is no reorder (remove and re-add). |
+| Pricing | `src/config/pricing.ts` is the single source for the $399/yr Pro price; pricing page, plan selection, claim-upgrade, vendor editor, FAQ and `/help/pricing-plans` use it. Stripe untouched. Legacy Standard and Pro-monthly cards on the help page left as-is (business decision). |
+| Migrations (NOT applied) | `20261218_harden_listing_images_storage.sql`, `20261218_normalize_listing_labels.sql`. Existing `20261017_add_stripe_subscription_tracking.sql` still unapplied. |
 
-## Customer status
+## 3. Production customer corrections (applied)
 
-| | Rena Durham | Dina K | Vanie Poyey |
+One guarded UPDATE (required `plan='Pro'`, `comped=false`, `is_claimed=true`, `featured=false`).
+
+| Listing | Id | Before | After |
 |---|---|---|---|
-| Listing id | 0f2dc48f... | 42383a77... | 2981d0bd... |
-| Payment | Stripe customer on owner account; amount/coupon not verified against Stripe | same | same |
-| Plan / profile plan | Pro / Pro | Pro / Pro | Pro / Pro |
-| Ownership | owner = her account (info@renadurham.com); transferred from the admin placeholder on request | owner = info@dinakphotography.com | owner = info@poyeyphotos.com |
-| Featured | false (proposed: true) | false (proposed: true) | false (proposed: true) |
-| Photos | image + gallery present | none | image only |
-| Search priority | would rank first once Featured | below all photo listings until a photo is added | would rank first once Featured |
-| Portfolio upload | works; owner-authorised | works; low discoverability (prompt added) | works |
-| Other | no description text | generic/empty description | city stored as "Los Angeles " (trailing space, harmless to search); website `https://poyeyphotos.com/kids/` valid HTTPS and clickable on Pro; "Vanie Poy" appears nowhere in the database or repository, so that error is in external content |
+| Dina K Photography | 42383a77-acce-4e63-a61e-194c40b6b55a | Pro, comped false, featured **false**, updated 2026-12-11 20:07:10 | featured **true** |
+| Vanie Poyey Photography | 2981d0bd-6b9c-46db-a05d-c0c126e1c01e | same, updated 2026-12-07 21:52:09 | featured **true** |
+| Rena Durham Photography | 0f2dc48f-5ce8-48d7-94de-c24a33bfdf46 | same, updated 2026-12-15 22:40:30 | featured **true** |
 
-## Reconciliation (dry run from production data, rules in reconcile.ts)
+Rollback:
 
-Proposed automatic correction (requires approval and live Stripe confirmation):
+```sql
+update listings set featured = false
+where id in ('42383a77-acce-4e63-a61e-194c40b6b55a','2981d0bd-6b9c-46db-a05d-c0c126e1c01e','0f2dc48f-5ce8-48d7-94de-c24a33bfdf46');
+```
 
-| Listing | Change | Before | After |
-|---|---|---|---|
-| Rena Durham Photography | `featured` | false | true |
-| Vanie Poyey Photography | `featured` | false | true |
-| Dina K Photography | `featured` | false | true |
+Rena evidence: only the webhook writes the profile's `stripe_customer_id`/`subscription_plan`;
+her listing and profile rows were updated 340 ms apart (22:40:30-31 UTC), the webhook
+signature. Amount paid and active status could not be confirmed in Stripe (no Stripe access
+from this environment); confirm with `--stripe --failed`.
 
-Review items (no automatic change; need a decision):
+Public verification: a preview deployment (fresh cache, same database) returns Dina
+`featured:true`, ranked first for headshot photographers / Boston, MA. Production serves the
+stale cached value until the `listings` tag is revalidated (any vendor save, or after this
+branch deploys). LA/Burbank were covered by unit tests, not live fetches.
 
-- Gloria Garayua Coaching: Founding Pro, not Featured.
-- Tinpo Lee - On-Camera Coaching: Pro, no Stripe customer (manual grant?).
-- Reader 101: Pro, unclaimed (listing email matches the admin account).
-- Hollywood Winners Circle Academy: Standard, comped, unclaimed.
-- The Christiansen Acting Academy: Founding Standard, no owner account.
-- TEST: `founding-standard` label.
-- 291 non-canonical plan labels (290 lowercase `free`, 1 `founding-standard`).
-- 7 cities and 5 states with stray whitespace.
-- Admin placeholder account owns 7 unclaimed Free listings (blocks checkout for those until claimed).
+## 4. Subscription-tracking migration review (not applied)
 
-Preserved, never auto-changed: complimentary Pro (Coaching with Corey, Jeremy Bustin,
-Wholehearted Actor, Child Actor 101), internal admin-owned Pro (Prep101, Youth Training
-Program), and Founding Pro Featured members (Actorsite, Marliese Marie, Real Actor's Lab,
-The Hollywood Prep).
+`20261017_add_stripe_subscription_tracking.sql` adds a nullable `listings.stripe_subscription_id`
+and a partial index. Impact: additive, no rewrite of existing rows, no behavior change until
+populated. The app is column-tolerant both ways (pre-migration writes skip the column;
+handlers no-op if it is missing).
 
-Named Stripe payers mapped to the directory: Amber Bohac = Actorsite, Jenn Boyce = The
-Hollywood Prep, Sarah Gaboury = Real Actor's Lab, Marliese = Marliese Marie Photography
-(all Founding Pro, Featured, correct). Gloria and Christiansen: see review items. "Andrew
-Lee" could not be matched to a profile or listing; check Stripe. These names are payment
-history, not proof of active subscriptions.
+Backfill (`scripts/backfill-subscription-ids.ts`):
 
-## Run / apply / rollback
+1. Dry run (default): reads Stripe checkout sessions (listing id in metadata) and
+   subscriptions, proposes `listing -> subscription id`. Reports instead of proposing:
+   comped listings, ended-but-still-Pro, owner mismatch, ambiguous matches, non-Pro, house sales.
+2. Apply needs `--apply --confirm`, only fills empty columns (`stripe_subscription_id is
+   null`), writes a rollback log.
+3. Rollback: `--rollback <log>` clears only values the run wrote.
+
+Required Stripe webhook events: `checkout.session.completed`, `customer.subscription.updated`,
+`customer.subscription.deleted`, `charge.refunded`. Enabling them before the backfill is safe:
+unmatched subscriptions no-op in the benefit-retaining direction.
+
+## 5. Storage hardening (not applied)
+
+`20261218_harden_listing_images_storage.sql` drops the three permissive authenticated
+`listing-images` policies and the public `category_icons` insert policy, and creates
+admin-only manage policies. Uploads are unaffected because the app writes through
+`/api/upload` with the service role; public read is unchanged, so existing images keep
+rendering. `badge_docs` has its own owner policies and is untouched. One transaction;
+rollback SQL is in the file. Static policy lint: `npm run test:storage-migration`.
+Post-apply checks: owner upload, admin upload, public image view, category icon display.
+
+Reported, not changed: `/api/upload` is generic (login only); the "Attachments" bucket
+permits authenticated insert; `updateListing` does not enforce gallery count by tier
+server-side.
+
+## 6. Data hygiene (not applied)
+
+`20261218_normalize_listing_labels.sql` first copies affected rows to
+`backup_listings_normalization_20261218` (RLS enabled), then exact updates:
+`free -> Free` (290), `founding-standard -> Founding Standard` (1), `btrim(city)` (7),
+`btrim(state)` (5). It does not touch comped, featured, owner, Stripe fields or `updated_at`
+(no triggers on `listings`), and does not collapse Founding Pro or comped values. Rollback
+SQL restores from the backup table.
+
+Visible effect: 290 listings stop being treated as paid "best matches" in search and appear
+in the admin CRM Free filter (these comparisons are case-sensitive today). Only Vanie's city
+is plain whitespace. Six listings (Clarity Therapy NYC, Lauren Maher, Nashville Therapy
+Group, NYCastings, See Management, The Keely Group) have corrupted import data (description
+fragments in city/state) needing manual repair, not trimming. `profiles.subscription_plan`
+has variants (`founding_pro`, `founding pro`, `founding-pro`, `founding-standard`): separate
+follow-up.
+
+## 7. Membership decisions
+
+| Listing | Finding | Proposal |
+|---|---|---|
+| Gloria Garayua Coaching | Founding Pro, not Featured; submit form says "Top priority placement"; the other four Founding Pro are all Featured | Set `featured = true` (**needs approval**, not applied) |
+| Tinpo Lee | Pro, not comped, no Stripe customer/session; claimed 2026-06-29; Pro in the Dec 2 backup | Preserve; likely manual grant. Do not downgrade |
+| Reader 101 | Pro, unclaimed, no owner, email matches admin | Preserve |
+| Prep101, Youth Training Program | Admin-owned Pro, not Featured | Preserve |
+| Comped / grandfathered (Coaching with Corey, Jeremy Bustin, Wholehearted Actor, Child Actor 101) | Complimentary | Preserve; lifecycle code never touches them |
+| The Christiansen Acting Academy | Founding Standard, `is_claimed` true but no owner account, Live | Investigate ownership |
+| Hollywood Winners Circle Academy | Standard, comped, unclaimed, city "los angeles" | Investigate |
+| TEST | Live and publicly visible, plan `founding-standard`, claimed by a parent test account, no category/city | Recommend hiding (not deleting); **needs approval** |
+
+## 8. Reconciliation dry run (database only, after corrections)
+
+Proposed Featured corrections remaining: **0**. Findings: 6 internal/complimentary
+preserved; 3 paid-unclaimed (Reader 101, Christiansen, Hollywood Winners Circle);
+7 city whitespace; 1 Pro without billing evidence (Tinpo Lee); 1 Founding not Featured
+(Gloria); 1 inconsistent plan label (TEST). The Stripe-verified run needs the production
+Stripe key and must be run by the owner:
 
 ```
 vercel env pull .env.report --environment=production
-npx tsx --env-file=.env.report scripts/reconcile-memberships.ts --stripe --failed      # dry run
-npx tsx --env-file=.env.report scripts/reconcile-memberships.ts --stripe --apply --confirm
-npx tsx --env-file=.env.report scripts/reconcile-memberships.ts --rollback <log.json> --confirm
+npx tsx --env-file=.env.report scripts/reconcile-memberships.ts --stripe --failed
 rm .env.report
 ```
 
-`--apply` refuses without `--confirm` and without live Stripe data. Each write re-checks the
-before-value, so reruns change nothing. Manual alternative (same effect):
+## 9. Verification
 
-```sql
-update listings set featured = true
-where id in ('0f2dc48f-5ce8-48d7-94de-c24a33bfdf46','2981d0bd-6b9c-46db-a05d-c0c126e1c01e','42383a77-acce-4e63-a61e-194c40b6b55a')
-  and featured = false and comped = false and plan = 'Pro';
--- rollback:
-update listings set featured = false where id in (...same ids...);
-```
+Type-check clean. Passing test scripts: listing-ranking, webhook-and-ownership (39),
+checkout-session (4), subscription-backfill (5), membership-reconcile (9), storage-migration,
+normalization-migration, directory-filters, vendor-authorization (28), commission, auth-config.
+New files are Biome-formatted; remaining lint output is pre-existing repo-wide. Local
+`next build` compiles, lints and type-checks but cannot prerender five data pages without
+Supabase env; the Vercel preview build (real env) is authoritative.
 
-## Release steps (all require approval)
+## 10. Release checklist (every step needs approval)
 
-1. Review and merge `repair/membership-entitlements`; let Vercel build it (the sandbox build
-   cannot prerender data pages without production env; the Vercel build is authoritative).
-2. Run the reconciliation dry run with `--stripe --failed`; review the output.
-3. Approve and apply the Featured corrections; verify badges and Boston/LA/Burbank searches.
-4. Apply `20261017_add_stripe_subscription_tracking.sql`; in Stripe confirm the webhook
-   endpoint receives `checkout.session.completed`, `customer.subscription.updated` and
-   `customer.subscription.deleted`. Note: subscriptions created before the column existed
-   have no stored subscription id, so their expiry will not be detected until backfilled.
-5. Optionally apply the storage hardening migration.
+1. Review and merge the branch; production deploy. Webhook fix and cache refresh only take
+   effect after deploy. The app tolerates the missing column, so this may precede step 2.
+2. Apply `20261017_add_stripe_subscription_tracking.sql` (additive).
+3. Confirm Stripe sends the four events above.
+4. Backfill: dry run, review, apply.
+5. Reconciliation `--stripe --failed`; then approved Featured corrections (Gloria).
+6. Storage hardening migration (independent); verify uploads.
+7. Normalization migration (independent); repair the six corrupted listings by hand.
+8. Post-deploy verification: badges, Boston/LA/Burbank searches, rotation, `membership.*`
+   logs, cache refresh.
 
-## Known limitations
+Wrong-order risks: subscriptions canceled before the backfill keep Pro/Featured until
+backfilled (run it promptly; the reconcile report flags lapsed ones); the replay fix only
+exists after deploy; normalizing labels before reviewing search/CRM effects changes which
+listings count as "best matches"; after storage hardening, test uploads once.
 
-- A replayed old `checkout.session.completed` event could re-grant Pro/Featured after a
-  cancellation; the handler does not re-check subscription status.
-- Per-market fair rotation among equal Featured listings is not implemented (ties are
-  alphabetical).
-- Stripe-side items (webhook endpoint config, coupon duration/renewal, the unidentified
-  failed $199 charge) must be checked in Stripe or via `--stripe --failed`.
+## 11. Known limitations
+
+- Amount paid, coupon duration/renewal and webhook endpoint config are not verifiable without
+  Stripe access. If TOP3CITY is "once", renewal bills $399.
+- The unidentified failed $199 charge must be checked in Stripe.
+- Legacy plan cards on `/help/pricing-plans` remain.

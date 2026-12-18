@@ -1,4 +1,5 @@
 import { requireAdmin } from "@/lib/auth/guards";
+import { refreshListingCaches } from "@/lib/listings/cache";
 import { createServerClient } from "@/lib/supabase";
 import { NextResponse } from "next/server";
 
@@ -66,6 +67,8 @@ export async function GET() {
         });
       }
     }
+
+    refreshListingCaches(updates.map((u) => u.id));
 
     console.log("=== FIX COMPLETE ===");
     console.log(`Updated ${updates.length} listings`);

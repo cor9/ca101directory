@@ -1,3 +1,4 @@
+import { refreshListingCaches } from "@/lib/listings/cache";
 import { auth } from "@/auth";
 import { createServerClient } from "@/lib/supabase";
 import type { NextRequest } from "next/server";
@@ -61,6 +62,8 @@ export async function POST(request: NextRequest) {
         { status: 500 },
       );
     }
+
+    refreshListingCaches([listingId]);
 
     return NextResponse.json({
       success: true,

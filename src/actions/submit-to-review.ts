@@ -1,5 +1,6 @@
 "use server";
 
+import { refreshListingCaches } from "@/lib/listings/cache";
 import { currentUser } from "@/lib/auth";
 import { sendNotifySubmissionEmail } from "@/lib/mail";
 import { FreePlanStatus, PricePlans } from "@/lib/submission";
@@ -70,6 +71,7 @@ export const submitToReview = async (
     );
 
     // Revalidate paths to show updated data
+    refreshListingCaches([itemId]);
     revalidatePath("/dashboard");
     revalidatePath(`/item/${itemId}`);
 

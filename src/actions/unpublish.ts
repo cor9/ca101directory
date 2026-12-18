@@ -1,5 +1,6 @@
 "use server";
 
+import { refreshListingCaches } from "@/lib/listings/cache";
 import { currentUser } from "@/lib/auth";
 import { createServerClient } from "@/lib/supabase";
 import { revalidatePath } from "next/cache";
@@ -50,6 +51,7 @@ export async function unpublish(itemId: string): Promise<ServerActionResponse> {
     }
 
     // Revalidate paths to show updated data
+    refreshListingCaches([itemId]);
     revalidatePath("/dashboard");
     revalidatePath(`/item/${itemId}`);
 

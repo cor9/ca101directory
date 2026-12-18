@@ -1,5 +1,6 @@
 "use server";
 
+import { refreshListingCaches } from "@/lib/listings/cache";
 import { currentUser } from "@/lib/auth";
 import type { SUPPORT_ITEM_ICON } from "@/lib/constants";
 import { sendNotifySubmissionEmail } from "@/lib/mail";
@@ -127,6 +128,7 @@ export async function edit(
     }
 
     // Revalidate paths to show updated data
+    refreshListingCaches([id]);
     revalidatePath(`/edit/${id}`);
     revalidatePath(`/item/${slugify(name)}`);
     return { status: "success", message: "Successfully updated item" };

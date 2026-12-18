@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { refreshListingCachesAction } from "@/actions/refresh-listing-caches";
 import { createClient } from "@/lib/supabase/client";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -115,6 +116,7 @@ export function ClaimsModeration() {
         return;
       }
 
+      await refreshListingCachesAction(listingId);
       setClaims(claims.filter((claim) => claim.id !== claimId));
       toast.success("Claim approved successfully");
     } catch (error) {

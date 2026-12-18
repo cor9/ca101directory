@@ -1,5 +1,6 @@
 "use server";
 
+import { refreshListingCaches } from "@/lib/listings/cache";
 import { requirePermission } from "@/lib/auth/guards";
 import { sendDiscordNotification } from "@/lib/discord";
 import { sendApprovalEmail, sendRejectionEmail } from "@/lib/mail";
@@ -23,6 +24,7 @@ export async function approveListing(listingId: string) {
 
     if (error) throw error;
 
+    refreshListingCaches([listingId]);
     revalidatePath("/dashboard/admin/listings");
     revalidatePath("/");
     revalidatePath("/directory");
@@ -88,6 +90,7 @@ export async function rejectListing(listingId: string) {
 
     if (error) throw error;
 
+    refreshListingCaches([listingId]);
     revalidatePath("/dashboard/admin/listings");
 
     // Notify vendor (non-blocking)

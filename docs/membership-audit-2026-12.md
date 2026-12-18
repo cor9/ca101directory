@@ -216,3 +216,62 @@ The three photographer corrections satisfied the stated conditions at re-check o
 2026-12-18: plan Pro, owner matches the paying profile, `comped` false, no cancellation or
 refund evidence in the database. Public badges render from `featured`; the preview shows the
 Featured badge and ranking, and production shows it after the cache refresh described in section 1.
+
+## 13. Storage hardening pre-apply check (2026-12-18) - HELD
+
+Current policies captured (storage.objects, production, before any change): listing-images
+has authenticated INSERT/UPDATE/DELETE with `bucket_id` only; category_icons has public
+INSERT; public SELECT on both; badge_docs owner-scoped policies; `attachments fd0xow_0`
+authenticated INSERT on Attachments. Buckets: listing-images 632 objects, category_icons 57
+(unchanged by the migration; no objects move).
+
+| Required check | Result |
+|---|---|
+| Owner and admin upload workflows keep working | PASS: every upload goes through `/api/upload` (service role); no browser code writes to these buckets; the app never calls storage remove/update |
+| `/api/upload` independently validates listing ownership | **FAIL**: it requires a signed-in user but accepts no listing id and performs no ownership or role check |
+| Unauthorized users cannot upload, overwrite or delete another vendor's images via the API | PARTIAL: signed-out users get 401; signed-in users cannot overwrite (`upsert:false`, timestamped names) or delete (no endpoint), but any signed-in user can add unreferenced files |
+| Public viewing unchanged | PASS (SELECT policies kept, buckets public) |
+| Existing images not deleted or relocated | PASS (policy-only migration) |
+| Rollback ready | PASS (SQL in the migration header) |
+
+The migration was not applied because of the FAIL. Proposed route-level hardening
+(not implemented): restrict `/api/upload` to vendor/admin roles, require a `listingId`
+the caller owns (or admin), and add a per-user rate limit; the editor sends the listing id
+already.
+
+## 14. Cache invalidation (2026-12-18)
+
+All server-side listing writers now refresh the public caches via
+`src/lib/listings/cache.ts` (`listings`, `featured-listings`, `listing:<id>`): webhook,
+admin edit/create/approve/reject, publish/unpublish/submit-to-review, `edit`, vendor save
+(`updateListing`), claim, comped toggle, bulk status fix, and claim moderation (via
+`refreshListingCachesAction`, admin-only). Documented exceptions: the opt-out page and the
+payment-success ownership fallback run at render time where `revalidateTag` is not allowed
+(opt-outs appear within the 1 hour cache expiry; entitlements come from the webhook).
+Direct database edits and the reconciliation CLI run out of band and appear within one hour.
+Regression: `npm run test:cache-invalidation`.
+
+## 15. TEST listing hidden (applied 2026-12-18)
+
+Verified internal: owner is the parent test account, email is the +testing alias, website
+testing.com, no description or location. Set `is_active = false` on
+603ad118-c1a8-486f-a1d1-253a157b4758 only (status stays Live, all data preserved).
+Rollback: `update listings set is_active = true where id = '603ad118-c1a8-486f-a1d1-253a157b4758';`
+Disappears from public search when the listing cache refreshes (at most 1 hour).
+
+## 16. Corrupted location records (proposed, not applied)
+
+City/state hold description fragments split on commas; each is an online-only (region
+"Global (Online Only)") listing with no description.
+
+| Listing | city now | state now | Proposed |
+|---|---|---|---|
+| Clarity Therapy NYC | " creatives" | " and entertainers in NYC." | city NULL, state NULL |
+| Nashville Therapy Group | " including support for creative blocks" | " performance anxiety" | NULL, NULL |
+| The Keely Group | " filmmakers" | " and other artists serving NY" | NULL, NULL |
+| See Management | " styling" | " hair" | NULL, NULL |
+| NYCastings | " open calls" | null | NULL |
+| Lauren Maher - Therapy for Artists and Creatives | " including talk therapy" | " EMDR" | NULL, NULL |
+
+Real locations (e.g. NYC for Clarity, NY for Keely, Nashville for Nashville Therapy Group)
+are suggested by names only and need each owner's confirmation before being set.

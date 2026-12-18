@@ -374,7 +374,9 @@ const getPublicListingsInternal = async (params?: {
 
 export const getPublicListings = unstable_cache(
   getPublicListingsInternal,
-  ["listings", "public"],
+  // "v2": cache keys are bumped on purpose; entries written before the
+  // expiry/revalidation fixes have no expiry and survive deployments.
+  ["listings", "public", "v2"],
   {
     tags: [LISTINGS_CACHE_TAG],
     // Safety net: tag revalidation (vendor/admin edits, claims, the Stripe
@@ -975,8 +977,8 @@ const getListingByIdInternal = async (id: string) => {
 export async function getListingById(id: string) {
   const cached = unstable_cache(
     () => getListingByIdInternal(id),
-    ["listings", "by-id", id],
-    { tags: [LISTINGS_CACHE_TAG, listingCacheTag(id)] },
+    ["listings", "by-id", "v2", id],
+    { tags: [LISTINGS_CACHE_TAG, listingCacheTag(id)], revalidate: 3600 },
   );
   return cached();
 }

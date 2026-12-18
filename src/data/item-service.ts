@@ -1,3 +1,4 @@
+import { compareDefaultRank } from "@/lib/listing-ranking";
 import { getCategories, getCategoryIconsMap } from "@/data/categories";
 import {
   type Listing,
@@ -19,7 +20,6 @@ import { parseGalleryItems } from "@/lib/gallery";
 import { getListingImageUrl } from "@/lib/image-urls";
 import {
   buildCategoryMatcher,
-  listingHasPhoto,
   listingMatchesCategory,
   listingMatchesLocation,
   resolveLocationFilter,
@@ -394,29 +394,8 @@ export async function getItems({
       filteredListings = [...virtualGroup, ...otherGroup];
     } else if (isDefaultSort) {
       // Photo listings > placeholder cards, then Featured > Pro > Standard > Free
-      const getPlanPriority = (l: Listing) => {
-        if (l.comped) return 3; // Comped listings are treated as Pro
-        const planLower = (l.plan || "free").toLowerCase();
-        if (planLower === "pro" || planLower === "founding pro") return 3;
-        if (planLower === "standard" || planLower === "founding standard")
-          return 2;
-        return 1;
-      };
-      filteredListings.sort((a, b) => {
-        const aPhoto = listingHasPhoto(a);
-        const bPhoto = listingHasPhoto(b);
-        if (aPhoto !== bPhoto) return aPhoto ? -1 : 1;
-
-        const aFeatured = Boolean(a.featured);
-        const bFeatured = Boolean(b.featured);
-        if (aFeatured !== bFeatured) return aFeatured ? -1 : 1;
-
-        const aPriority = getPlanPriority(a);
-        const bPriority = getPlanPriority(b);
-        if (aPriority !== bPriority) return bPriority - aPriority;
-
-        return (a.listing_name || "").localeCompare(b.listing_name || "");
-      });
+      // (see lib/listing-ranking.ts)
+      filteredListings.sort(compareDefaultRank);
     } else {
       // Apply requested sorting
       filteredListings.sort((a, b) => {

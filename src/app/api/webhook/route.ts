@@ -1,14 +1,20 @@
 import {
+  FEATURED_LISTINGS_CACHE_TAG,
+  LISTINGS_CACHE_TAG,
+  listingCacheTag,
+} from "@/data/listings";
+import {
+  type SubscriptionLookup,
   type WebhookSupabaseClient,
-  isTerminalSubscriptionStatus,
-  performProFulfillment,
-  performSubscriptionDowngrade,
+  performAuthoritativeSubscriptionSync,
+  performVerifiedProFulfillment,
   recordCommissionAttribution,
 } from "@/lib/billing/webhook-core";
 import { PRO_INCLUDES_FEATURED } from "@/config/membership";
 import { computeRefundAdjustment } from "@/lib/commission";
 import { createServerClient } from "@/lib/supabase";
 import { headers } from "next/headers";
+import { revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import Stripe from "stripe";
 
@@ -31,6 +37,29 @@ const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET || "";
  */
 function dbClient(): WebhookSupabaseClient {
   return createServerClient() as unknown as WebhookSupabaseClient;
+}
+
+/**
+ * Looks up a subscription's CURRENT status in Stripe. Entitlement is decided
+ * from this, never from an event payload, so replayed/late/out-of-order events
+ * cannot restore or remove benefits incorrectly. Throws on any Stripe error
+ * other than "not found" so the webhook 500s and Stripe retries.
+ */
+const lookupSubscription: SubscriptionLookup = async (subscriptionId) => {
+  try {
+    const sub = await stripe.subscriptions.retrieve(subscriptionId);
+    return { status: sub.status };
+  } catch (err) {
+    if ((err as { code?: string })?.code === "resource_missing") return null;
+    throw err;
+  }
+};
+
+/** Public pages read cached listing data; membership changes must refresh it. */
+function refreshListingCaches(listingIds: string[]) {
+  revalidateTag(LISTINGS_CACHE_TAG);
+  revalidateTag(FEATURED_LISTINGS_CACHE_TAG);
+  for (const id of listingIds) revalidateTag(listingCacheTag(id));
 }
 
 /**
@@ -166,12 +195,32 @@ async function handleCheckoutCompleted(event: Stripe.Event) {
   // --- Pro fulfillment: idempotent, runs before commission attribution so
   // even an unattributed house sale still grants Pro access. ---
   if (plan === "pro") {
-    const result = await performProFulfillment(supabase, {
-      listingId,
-      vendorId,
-      stripeSubscriptionId: (session.subscription as string) || null,
-      stripeCustomerId: (session.customer as string) || null,
-    });
+    const result = await performVerifiedProFulfillment(
+      supabase,
+      {
+        listingId,
+        vendorId,
+        stripeSubscriptionId: (session.subscription as string) || null,
+        stripeCustomerId: (session.customer as string) || null,
+      },
+      lookupSubscription,
+    );
+
+    if (result.outcome === "stale_subscription") {
+      // A replayed or very late checkout event for a subscription that is no
+      // longer active. Granting here would resurrect a canceled membership.
+      console.warn(
+        JSON.stringify({
+          evt: "membership.stale_checkout_ignored",
+          stripeEventId: event.id,
+          checkoutSessionId: session.id,
+          listingId,
+          subscriptionId: (session.subscription as string) || null,
+          subscriptionStatus: result.status,
+        }),
+      );
+      return;
+    }
 
     if (result.outcome === "ownership_conflict") {
       // create-checkout-session now verifies listing ownership/claim
@@ -201,6 +250,7 @@ async function handleCheckoutCompleted(event: Stripe.Event) {
           featuredGranted: PRO_INCLUDES_FEATURED,
         }),
       );
+      refreshListingCaches([listingId]);
     }
   }
 
@@ -263,55 +313,47 @@ async function handleCheckoutCompleted(event: Stripe.Event) {
 
 async function handleSubscriptionEnded(event: Stripe.Event) {
   const subscription = event.data.object as Stripe.Subscription;
-  const result = await performSubscriptionDowngrade(
-    dbClient(),
-    subscription.id,
-  );
-  logDowngradeResult(subscription.id, "subscription ended", result);
+  await syncSubscription(subscription.id, "deleted", event.id);
 }
 
 async function handleSubscriptionUpdated(event: Stripe.Event) {
   const subscription = event.data.object as Stripe.Subscription;
-  if (!isTerminalSubscriptionStatus(subscription.status)) {
-    console.log(
-      `[webhook] customer.subscription.updated for ${subscription.id} with non-terminal status=${subscription.status}, no-op`,
-    );
-    return;
-  }
-  const result = await performSubscriptionDowngrade(
-    dbClient(),
-    subscription.id,
-  );
-  logDowngradeResult(
-    subscription.id,
-    `subscription status=${subscription.status}`,
-    result,
-  );
+  await syncSubscription(subscription.id, "updated", event.id);
 }
 
-function logDowngradeResult(
+/**
+ * Applies a subscription event by re-reading the subscription's current status
+ * from Stripe (see performAuthoritativeSubscriptionSync). Order-independent and
+ * safe to receive twice.
+ */
+async function syncSubscription(
   subscriptionId: string,
-  reason: string,
-  result: Awaited<ReturnType<typeof performSubscriptionDowngrade>>,
+  kind: "updated" | "deleted",
+  eventId: string,
 ) {
+  const result = await performAuthoritativeSubscriptionSync(
+    dbClient(),
+    subscriptionId,
+    kind,
+    lookupSubscription,
+  );
+  console.log(
+    JSON.stringify({
+      evt: "membership.subscription_sync",
+      stripeEventId: eventId,
+      subscriptionId,
+      eventKind: kind,
+      ...result,
+    }),
+  );
+  if (result.action === "noop") return;
   if (!result.migrationApplied) {
     console.warn(
-      `[webhook] could not look up listings for subscription ${subscriptionId} (has supabase/migrations/20261017_add_stripe_subscription_tracking.sql been applied?), skipping ${reason}`,
+      `[webhook] could not look up listings for subscription ${subscriptionId} (has supabase/migrations/20261017_add_stripe_subscription_tracking.sql been applied?)`,
     );
     return;
   }
-  if (
-    result.listingsDowngraded.length === 0 &&
-    result.listingsSkippedAsComped.length === 0
-  ) {
-    console.log(
-      `[webhook] ${reason} for subscription ${subscriptionId}, no listing is tracking it (predates the tracking migration, or already downgraded)`,
-    );
-    return;
-  }
-  for (const id of result.listingsDowngraded) {
-    console.log(`[webhook] downgraded listing ${id} to Free (${reason})`);
-  }
+  if (result.listingIds.length) refreshListingCaches(result.listingIds);
 }
 
 async function handleChargeRefunded(event: Stripe.Event) {

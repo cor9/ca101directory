@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import {
   isTerminalSubscriptionStatus,
+  performAuthoritativeSubscriptionSync,
   performProFulfillment,
   performSubscriptionDowngrade,
+  performSubscriptionRestore,
+  performVerifiedProFulfillment,
   recordCommissionAttribution,
 } from "@/lib/billing/webhook-core";
 import { performListingClaim } from "@/lib/listings/claim-listing-core";
@@ -352,7 +355,11 @@ async function run() {
     assert.deepEqual(result.listingsDowngraded, ["listing-1"]);
     const [l1, l2] = db.rows("listings");
     assert.equal(l1.plan, "Free");
-    assert.equal(l1.stripe_subscription_id, null);
+    assert.equal(
+      l1.stripe_subscription_id,
+      "sub_111",
+      "the id is kept so a recovered subscription can be restored",
+    );
     assert.equal(
       l2.plan,
       "Pro",
@@ -691,6 +698,200 @@ async function run() {
     assert.equal(oldRow.featured, false);
     assert.equal(newRow.plan, "Pro");
     assert.equal(newRow.featured, true);
+  });
+
+  // =========================================================================
+  // Stale / replayed / out-of-order Stripe events. Entitlement is decided from
+  // the subscription's CURRENT status (an injected lookup stands in for the
+  // Stripe API), never from an event payload.
+  // =========================================================================
+
+  const lookupOf =
+    (statuses: Record<string, string | null>) =>
+    async (id: string) =>
+      id in statuses && statuses[id] !== null ? { status: statuses[id] as string } : null;
+  const paidParams = {
+    listingId: "listing-1",
+    vendorId: "vendor-A",
+    stripeSubscriptionId: "sub_111",
+    stripeCustomerId: "cus_A",
+  };
+  const freshDb = (over: Record<string, unknown> = {}) => {
+    const db = createFakeSupabase();
+    db.seed("listings", [
+      { id: "listing-1", owner_id: "vendor-A", plan: "Free", featured: false, ...over },
+    ]);
+    db.seed("profiles", [{ id: "vendor-A", subscription_plan: "Free" }]);
+    return db;
+  };
+
+  await test("REGRESSION: replaying an old checkout event for a CANCELED subscription cannot restore Pro or Featured", async () => {
+    // Real-life sequence: purchase fulfilled, subscription later canceled and
+    // the listing downgraded, then the original checkout.session.completed is
+    // replayed from the Stripe dashboard (or redelivered very late).
+    const db = freshDb();
+    const lookup = lookupOf({ sub_111: "active" });
+    await performVerifiedProFulfillment(db, paidParams, lookup);
+    assert.equal(db.rows("listings")[0].plan, "Pro");
+
+    await performAuthoritativeSubscriptionSync(
+      db,
+      "sub_111",
+      "deleted",
+      lookupOf({ sub_111: "canceled" }),
+    );
+    assert.equal(db.rows("listings")[0].plan, "Free");
+    assert.equal(db.rows("listings")[0].featured, false);
+
+    const replay = await performVerifiedProFulfillment(
+      db,
+      paidParams,
+      lookupOf({ sub_111: "canceled" }),
+    );
+    assert.equal(replay.outcome, "stale_subscription");
+    const row = db.rows("listings")[0];
+    assert.equal(row.plan, "Free", "canceled subscription must stay canceled");
+    assert.equal(row.featured, false, "and must not regain Featured");
+    assert.equal(db.rows("profiles")[0].subscription_plan, "Free");
+  });
+
+  await test("a checkout for a subscription that never became active (incomplete_expired / not found) grants nothing", async () => {
+    for (const status of ["incomplete_expired", "unpaid", "incomplete", null]) {
+      const db = freshDb();
+      const r = await performVerifiedProFulfillment(db, paidParams, lookupOf({ sub_111: status }));
+      assert.equal(r.outcome, "stale_subscription", String(status));
+      assert.equal(db.rows("listings")[0].plan, "Free");
+    }
+  });
+
+  await test("a checkout for an active, trialing or past_due subscription is fulfilled (benefits continue while Stripe retries)", async () => {
+    for (const status of ["active", "trialing", "past_due"]) {
+      const db = freshDb();
+      const r = await performVerifiedProFulfillment(db, paidParams, lookupOf({ sub_111: status }));
+      assert.equal(r.outcome, "fulfilled", status);
+      assert.equal(db.rows("listings")[0].plan, "Pro");
+      assert.equal(db.rows("listings")[0].featured, true);
+    }
+  });
+
+  await test("duplicate checkout delivery for an active subscription converges (no duplicate rows or flapping)", async () => {
+    const db = freshDb();
+    const lookup = lookupOf({ sub_111: "active" });
+    await performVerifiedProFulfillment(db, paidParams, lookup);
+    await performVerifiedProFulfillment(db, paidParams, lookup);
+    await performVerifiedProFulfillment(db, paidParams, lookup);
+    assert.equal(db.rows("listings").length, 1);
+    assert.equal(db.rows("listings")[0].plan, "Pro");
+    assert.equal(db.rows("listings")[0].featured, true);
+  });
+
+  await test("if Stripe cannot be reached the lookup error propagates so the webhook 500s and Stripe retries (unknown is never entitled)", async () => {
+    const db = freshDb();
+    await assert.rejects(
+      performVerifiedProFulfillment(db, paidParams, async () => {
+        throw new Error("stripe unavailable");
+      }),
+      /stripe unavailable/,
+    );
+    assert.equal(db.rows("listings")[0].plan, "Free");
+  });
+
+  await test("OUT-OF-ORDER: a stale 'unpaid/canceled' updated event cannot downgrade a subscription that has since recovered", async () => {
+    const db = freshDb({ plan: "Pro", featured: true, stripe_subscription_id: "sub_111", comped: false });
+    // The event payload (not consulted) says canceled; Stripe now says active.
+    const r = await performAuthoritativeSubscriptionSync(db, "sub_111", "updated", lookupOf({ sub_111: "active" }));
+    assert.equal(r.action, "noop");
+    const row = db.rows("listings")[0];
+    assert.equal(row.plan, "Pro");
+    assert.equal(row.featured, true);
+  });
+
+  await test("OUT-OF-ORDER: a stale 'active' updated event cannot restore a subscription that has since ended", async () => {
+    const db = freshDb({ plan: "Free", featured: false, stripe_subscription_id: "sub_111", comped: false });
+    const r = await performAuthoritativeSubscriptionSync(db, "sub_111", "updated", lookupOf({ sub_111: "canceled" }));
+    assert.equal(r.action, "downgraded");
+    assert.equal(db.rows("listings")[0].plan, "Free");
+    assert.equal(db.rows("listings")[0].featured, false);
+  });
+
+  await test("a subscription that recovers (unpaid -> active) is restored to Pro and Featured", async () => {
+    const db = freshDb({ plan: "Free", featured: false, stripe_subscription_id: "sub_111", comped: false });
+    db.seed("profiles", [{ id: "vendor-A", subscription_plan: "Free" }]);
+    const r = await performAuthoritativeSubscriptionSync(db, "sub_111", "updated", lookupOf({ sub_111: "active" }));
+    assert.equal(r.action, "restored");
+    const row = db.rows("listings")[0];
+    assert.equal(row.plan, "Pro");
+    assert.equal(row.featured, true);
+  });
+
+  await test("restoring never touches a comped listing and never overwrites a listing that is already Pro", async () => {
+    const db = createFakeSupabase();
+    db.seed("listings", [
+      { id: "comped", owner_id: "v1", plan: "Free", featured: false, stripe_subscription_id: "sub_X", comped: true },
+      { id: "already", owner_id: "v2", plan: "Pro", featured: false, stripe_subscription_id: "sub_X", comped: false },
+    ]);
+    const r = await performSubscriptionRestore(db, "sub_X");
+    assert.deepEqual(r.listingsRestored, []);
+    const [c, a] = db.rows("listings");
+    assert.equal(c.plan, "Free");
+    assert.equal(a.featured, false, "an admin's manual featured=false on a Pro listing is respected");
+  });
+
+  await test("a deleted event whose subscription can no longer be retrieved is treated as ended; an updated event with an unknown subscription is a no-op", async () => {
+    const db = freshDb({ plan: "Pro", featured: true, stripe_subscription_id: "sub_111", comped: false });
+    const none = lookupOf({});
+    const upd = await performAuthoritativeSubscriptionSync(db, "sub_111", "updated", none);
+    assert.equal(upd.action, "noop");
+    assert.equal(db.rows("listings")[0].plan, "Pro");
+    const del = await performAuthoritativeSubscriptionSync(db, "sub_111", "deleted", none);
+    assert.equal(del.action, "downgraded");
+    assert.equal(db.rows("listings")[0].plan, "Free");
+  });
+
+  await test("an ended subscription never touches complimentary or founding listings, even through the authoritative path", async () => {
+    const db = createFakeSupabase();
+    db.seed("listings", [
+      { id: "comp", owner_id: "v1", plan: "Pro", featured: true, stripe_subscription_id: "sub_Y", comped: true },
+      { id: "founding", owner_id: "v2", plan: "Founding Pro", featured: true, comped: false },
+    ]);
+    await performAuthoritativeSubscriptionSync(db, "sub_Y", "deleted", lookupOf({ sub_Y: "canceled" }));
+    await performAuthoritativeSubscriptionSync(db, "sub_unrelated", "deleted", lookupOf({ sub_unrelated: "canceled" }));
+    const [comp, founding] = db.rows("listings");
+    assert.equal(comp.plan, "Pro");
+    assert.equal(comp.featured, true);
+    assert.equal(founding.plan, "Founding Pro");
+    assert.equal(founding.featured, true);
+  });
+
+  await test("an existing customer upgrading a second listing with a new subscription leaves the first untouched", async () => {
+    const db = createFakeSupabase();
+    db.seed("listings", [
+      { id: "listing-1", owner_id: "vendor-A", plan: "Pro", featured: true, stripe_subscription_id: "sub_old", comped: false },
+      { id: "listing-2", owner_id: "vendor-A", plan: "Free", featured: false },
+    ]);
+    db.seed("profiles", [{ id: "vendor-A", subscription_plan: "Pro" }]);
+    await performVerifiedProFulfillment(
+      db,
+      { listingId: "listing-2", vendorId: "vendor-A", stripeSubscriptionId: "sub_new", stripeCustomerId: "cus_A" },
+      lookupOf({ sub_new: "active" }),
+    );
+    const [l1, l2] = db.rows("listings");
+    assert.equal(l1.stripe_subscription_id, "sub_old");
+    assert.equal(l2.plan, "Pro");
+    assert.equal(l2.stripe_subscription_id, "sub_new");
+  });
+
+  await test("BEFORE the tracking migration: authoritative sync no-ops safely instead of throwing", async () => {
+    const db = createFakeSupabase();
+    db.seed(
+      "listings",
+      [{ id: "listing-1", owner_id: "vendor-A", plan: "Pro", featured: true, comped: false }],
+      { missingColumns: ["stripe_subscription_id"] },
+    );
+    const r = await performAuthoritativeSubscriptionSync(db, "sub_111", "deleted", lookupOf({ sub_111: "canceled" }));
+    assert.equal(r.action, "downgraded");
+    assert.equal((r as { migrationApplied: boolean }).migrationApplied, false);
+    assert.equal(db.rows("listings")[0].plan, "Pro", "nothing can be matched, so nothing is changed");
   });
 
   console.log(`\n${passed} passed`);

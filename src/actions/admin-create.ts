@@ -5,7 +5,8 @@ import { requirePermission } from "@/lib/auth/guards";
 import { sendListingLiveEmail } from "@/lib/mail";
 import { createServerClient } from "@/lib/supabase";
 import { createClaimToken, createOptOutToken } from "@/lib/tokens";
-import { revalidatePath } from "next/cache";
+import { LISTINGS_CACHE_TAG } from "@/data/listings";
+import { revalidatePath, revalidateTag } from "next/cache";
 
 export type AdminCreateFormData = {
   name: string;
@@ -159,6 +160,7 @@ export async function adminCreateListing(
     revalidatePath("/dashboard/admin");
     revalidatePath("/");
     revalidatePath("/directory");
+    revalidateTag(LISTINGS_CACHE_TAG);
 
     // Notify vendor if email present with individualized claim/upgrade links
     try {
@@ -422,6 +424,7 @@ export async function adminBulkCreateListings(
     revalidatePath("/dashboard/admin");
     revalidatePath("/");
     revalidatePath("/directory");
+    revalidateTag(LISTINGS_CACHE_TAG);
 
     return { success: true, data: { created: data, report } };
   } catch (error) {

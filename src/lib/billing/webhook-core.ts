@@ -214,7 +214,10 @@ export async function performSubscriptionDowngrade(
         // no tracked subscription (founding/manual grants) never match the
         // lookup, so their Featured status is preserved.
         ...(PRO_INCLUDES_FEATURED ? { featured: false } : {}),
-        stripe_subscription_id: null,
+        // The subscription id is deliberately KEPT: Stripe subscription ids
+        // are globally unique, and keeping it lets a subscription that later
+        // recovers (e.g. unpaid -> active after a retry) be found and
+        // restored. A new purchase simply overwrites it.
         updated_at: new Date().toISOString(),
       })
       .eq("id", listing.id)
@@ -314,4 +317,156 @@ export async function recordCommissionAttribution(
   }
 
   return { recorded: true };
+}
+
+
+/* -------------------------------------------------------------------------- */
+/* Authoritative subscription state                                            */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Stripe event payloads describe the moment the event was created. Events can
+ * be delivered late, twice, or out of order, and an old `checkout.session
+ * .completed` can be replayed from the dashboard at any time. So entitlement
+ * is never decided from an event payload alone: it is decided from the
+ * subscription's CURRENT status in Stripe (looked up by id), which is always
+ * the newest truth no matter what order events arrive in.
+ */
+export type SubscriptionLookup = (
+  subscriptionId: string,
+) => Promise<{ status: string } | null>;
+
+/**
+ * Statuses that keep paid benefits. past_due keeps them because Stripe is
+ * still retrying payment inside the paid period (same rule as
+ * isTerminalSubscriptionStatus).
+ */
+const ENTITLED_SUBSCRIPTION_STATUSES: ReadonlySet<string> = new Set([
+  "active",
+  "trialing",
+  "past_due",
+]);
+
+export function isEntitledSubscriptionStatus(status: string): boolean {
+  return ENTITLED_SUBSCRIPTION_STATUSES.has(status);
+}
+
+export type VerifiedFulfillmentResult =
+  | ProFulfillmentResult
+  | { outcome: "stale_subscription"; status: string };
+
+/**
+ * Pro fulfillment guarded by the subscription's live status. A replayed or
+ * very late checkout event for a subscription that has since been canceled
+ * (or never became active) is ignored instead of re-granting Pro. If the
+ * lookup itself fails it throws, so the webhook returns 500 and Stripe
+ * retries later: unknown is never treated as entitled.
+ */
+export async function performVerifiedProFulfillment(
+  supabase: WebhookSupabaseClient,
+  params: ProFulfillmentParams,
+  lookup: SubscriptionLookup,
+): Promise<VerifiedFulfillmentResult> {
+  if (params.stripeSubscriptionId) {
+    const sub = await lookup(params.stripeSubscriptionId);
+    if (!sub || !isEntitledSubscriptionStatus(sub.status)) {
+      return { outcome: "stale_subscription", status: sub?.status ?? "not_found" };
+    }
+  }
+  return performProFulfillment(supabase, params);
+}
+
+export type SubscriptionRestoreResult = {
+  listingsRestored: string[];
+  migrationApplied: boolean;
+};
+
+/**
+ * Re-grants Pro (and Featured) to listings that a tracked subscription funds
+ * but that were downgraded, used when Stripe's authoritative status shows the
+ * subscription is active again. Listings already on Pro are left untouched so
+ * manual edits are not overwritten; comped listings are never touched.
+ */
+export async function performSubscriptionRestore(
+  supabase: WebhookSupabaseClient,
+  stripeSubscriptionId: string,
+): Promise<SubscriptionRestoreResult> {
+  const { data: listings, error } = await supabase
+    .from("listings")
+    .select("id, owner_id, comped, plan")
+    .eq("stripe_subscription_id", stripeSubscriptionId);
+
+  if (error) return { listingsRestored: [], migrationApplied: false };
+
+  const restored: string[] = [];
+  for (const listing of (listings ?? []) as Array<{
+    id: string;
+    owner_id: string | null;
+    comped: boolean | null;
+    plan: string | null;
+  }>) {
+    if (listing.comped) continue;
+    if ((listing.plan || "").toLowerCase().includes("pro")) continue;
+
+    await supabase
+      .from("listings")
+      .update({
+        plan: "Pro",
+        ...(PRO_INCLUDES_FEATURED ? { featured: true } : {}),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", listing.id)
+      .select()
+      .single();
+    restored.push(listing.id);
+
+    if (listing.owner_id) {
+      await supabase
+        .from("profiles")
+        .update({ subscription_plan: "Pro" })
+        .eq("id", listing.owner_id)
+        .select()
+        .single();
+    }
+  }
+  return { listingsRestored: restored, migrationApplied: true };
+}
+
+export type SubscriptionSyncResult =
+  | { action: "downgraded"; listingIds: string[]; migrationApplied: boolean }
+  | { action: "restored"; listingIds: string[]; migrationApplied: boolean }
+  | { action: "noop"; reason: string };
+
+/**
+ * Applies a customer.subscription.updated/deleted event by re-reading the
+ * subscription's current status instead of trusting the payload. This makes
+ * the handler order-independent: a stale "canceled/unpaid" event cannot
+ * downgrade a subscription that has since recovered, and a stale "active"
+ * event cannot restore one that has since ended.
+ */
+export async function performAuthoritativeSubscriptionSync(
+  supabase: WebhookSupabaseClient,
+  subscriptionId: string,
+  eventKind: "updated" | "deleted",
+  lookup: SubscriptionLookup,
+): Promise<SubscriptionSyncResult> {
+  const sub = await lookup(subscriptionId);
+  // A deleted subscription may no longer be retrievable: for a `deleted`
+  // event that itself means it ended. For `updated`, unknown means do nothing.
+  const status = sub?.status ?? (eventKind === "deleted" ? "canceled" : null);
+  if (!status) return { action: "noop", reason: "subscription not found" };
+
+  if (isEntitledSubscriptionStatus(status)) {
+    const r = await performSubscriptionRestore(supabase, subscriptionId);
+    return r.listingsRestored.length || !r.migrationApplied
+      ? { action: "restored", listingIds: r.listingsRestored, migrationApplied: r.migrationApplied }
+      : { action: "noop", reason: `status ${status}: nothing to restore` };
+  }
+
+  const r = await performSubscriptionDowngrade(supabase, subscriptionId);
+  return {
+    action: "downgraded",
+    listingIds: r.listingsDowngraded,
+    migrationApplied: r.migrationApplied,
+  };
 }

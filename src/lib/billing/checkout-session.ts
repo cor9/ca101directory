@@ -41,6 +41,17 @@ export function createProCheckoutSession(
     success_url: args.successUrl,
     cancel_url: args.cancelUrl,
     client_reference_id: args.listingId,
+    // Stamp the listing/vendor onto the SUBSCRIPTION itself (not just the
+    // checkout session) so any later subscription event, audit or backfill can
+    // map a subscription to its listing without guessing. Metadata only: no
+    // effect on price, discounts or renewal terms.
+    subscription_data: {
+      metadata: {
+        listing_id: args.listingId,
+        vendor_id: args.vendorId,
+        plan: "pro",
+      },
+    },
     metadata: {
       vendor_id: args.vendorId,
       listing_id: args.listingId,

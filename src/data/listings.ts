@@ -375,7 +375,14 @@ const getPublicListingsInternal = async (params?: {
 export const getPublicListings = unstable_cache(
   getPublicListingsInternal,
   ["listings", "public"],
-  { tags: [LISTINGS_CACHE_TAG] },
+  {
+    tags: [LISTINGS_CACHE_TAG],
+    // Safety net: tag revalidation (vendor/admin edits, claims, the Stripe
+    // webhook) refreshes this immediately, but this cache previously never
+    // expired, so a change made any other way (a direct database edit, a
+    // reconciliation script) stayed invisible on public pages indefinitely.
+    revalidate: 3600,
+  },
 ) as typeof getPublicListingsInternal;
 
 /**

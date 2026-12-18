@@ -47,6 +47,8 @@ interface PgError {
   message: string;
 }
 
+const IS_NULL = Symbol("is-null");
+
 function missingColumnError(table: string, column: string): PgError {
   return {
     code: "PGRST204",
@@ -74,6 +76,12 @@ class FakeQueryBuilder {
 
   eq(col: string, val: unknown) {
     this.filters.push([col, val]);
+    return this;
+  }
+
+  /** col IS NULL (matches both null and missing values). */
+  is(col: string, _val: null) {
+    this.filters.push([col, IS_NULL]);
     return this;
   }
 
@@ -127,7 +135,9 @@ class FakeQueryBuilder {
   }
 
   private matches(row: FakeRow) {
-    return this.filters.every(([col, val]) => row[col] === val);
+    return this.filters.every(([col, val]) =>
+      val === IS_NULL ? (row[col] ?? null) === null : row[col] === val,
+    );
   }
 
   private checkMissingColumns(payload: FakeRow | undefined) {

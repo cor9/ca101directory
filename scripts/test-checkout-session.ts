@@ -60,6 +60,20 @@ async function run() {
     assert.equal(calls[0].allow_promotion_codes, true);
   });
 
+  await test("the subscription itself carries the listing/vendor (for event mapping), and billing params are unchanged", async () => {
+    const { stripe, calls } = fakeStripe();
+    await createProCheckoutSession(stripe, { ...base, email: "a@b.com" });
+    const sub = calls[0].subscription_data as { metadata: Record<string, string> };
+    assert.equal(sub.metadata.listing_id, base.listingId);
+    assert.equal(sub.metadata.vendor_id, base.vendorId);
+    assert.equal(sub.metadata.plan, "pro");
+    // No price, quantity, mode or discount parameters were introduced.
+    assert.equal(calls[0].mode, "subscription");
+    assert.deepEqual(calls[0].line_items, [{ price: base.priceId, quantity: 1 }]);
+    assert.ok(!("discounts" in calls[0]) && !("coupon" in calls[0]));
+    assert.equal(calls[0].allow_promotion_codes, true);
+  });
+
   console.log(`\n${passed} passed`);
 }
 

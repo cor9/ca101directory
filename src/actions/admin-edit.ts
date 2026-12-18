@@ -3,6 +3,7 @@
 import { auth } from "@/auth";
 import { requirePermission } from "@/lib/auth/guards";
 import { createServerClient } from "@/lib/supabase";
+import { LISTINGS_CACHE_TAG, listingCacheTag } from "@/data/listings";
 import { revalidatePath, revalidateTag } from "next/cache";
 
 export type AdminEditFormData = {
@@ -175,6 +176,12 @@ export async function adminUpdateListing(
     revalidatePath("/directory"); // Also revalidate directory page (shows featured listings)
     // Invalidate featured listings cache so image changes appear immediately
     revalidateTag("featured-listings");
+    // Public directory/category pages read getPublicListings(), which is cached
+    // by tag with no expiry. Without these, an admin change (e.g. toggling
+    // Featured) stayed invisible on public pages until some unrelated vendor
+    // action happened to refresh the cache.
+    revalidateTag(LISTINGS_CACHE_TAG);
+    revalidateTag(listingCacheTag(data.id));
 
     return {
       success: true,

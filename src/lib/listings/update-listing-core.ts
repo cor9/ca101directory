@@ -14,6 +14,8 @@ type SupabaseResult = { data: any; error: any };
 
 export interface SupabaseFilterBuilder extends PromiseLike<SupabaseResult> {
   eq(col: string, val: unknown): SupabaseFilterBuilder;
+  /** PostgREST null-safe filter (col IS NULL). */
+  is(col: string, val: null): SupabaseFilterBuilder;
   select(cols?: string): SupabaseFilterBuilder;
   single(): Promise<SupabaseResult>;
   maybeSingle(): Promise<SupabaseResult>;

@@ -1,5 +1,6 @@
 "use client";
 
+import { PRO_ANNUAL_PRICE_PER_YEAR } from "@/config/pricing";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
@@ -683,7 +684,7 @@ export function VendorEditForm({
             <p className="text-sm text-purple-900">
               <strong>📍 Be Visible in Multiple Cities</strong>
               <br />
-              Upgrade to Pro ($399/year) to add 2 additional searchable
+              Upgrade to Pro ({PRO_ANNUAL_PRICE_PER_YEAR}) to add 2 additional searchable
               locations to this listing! This eliminates the need for duplicate
               listings.{" "}
               <Link
@@ -750,7 +751,7 @@ export function VendorEditForm({
                 Free plan includes one logo image
               </p>
               <p className="text-xs text-gray-500 mt-1">
-                Upgrade to Pro ($399/year) to add a profile photo
+                Upgrade to Pro ({PRO_ANNUAL_PRICE_PER_YEAR}) to add a profile photo
               </p>
             </div>
           </div>
@@ -758,7 +759,7 @@ export function VendorEditForm({
             <p className="text-sm text-blue-900">
               <strong>📸 Stand Out with a Professional Image</strong>
               <br />
-              Free plan includes one logo. Upgrade to Pro ($399/year) to add a
+              Free plan includes one logo. Upgrade to Pro ({PRO_ANNUAL_PRICE_PER_YEAR}) to add a
               professional profile photo that makes your listing 3x more likely
               to be clicked!{" "}
               <Link
@@ -775,6 +776,12 @@ export function VendorEditForm({
       {hasStandardAccess ? (
         <div className="space-y-2" id="portfolio-photos">
           <Label>Gallery Images</Label>
+          <p className="text-xs text-muted-foreground">
+            Gallery photos appear on your profile page, in the order you add
+            them (remove a photo with the x and re-add it to change its
+            position). Your main photo, shown on directory cards, is the
+            Profile Image field above.
+          </p>
           <GalleryUpload
             maxImages={hasProAccess ? 12 : 6}
             currentImages={galleryImages}
@@ -847,7 +854,7 @@ export function VendorEditForm({
             <p className="text-sm text-purple-900">
               <strong>🖼️ Showcase Your Work with Gallery Images</strong>
               <br />
-              Upgrade to Pro ($399/year) to showcase up to 12 photos of your
+              Upgrade to Pro ({PRO_ANNUAL_PRICE_PER_YEAR}) to showcase up to 12 photos of your
               work, studio, or team!{" "}
               <Link
                 href={`/plan-selection?listingId=${listing.id}`}

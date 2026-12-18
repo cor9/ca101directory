@@ -275,3 +275,36 @@ City/state hold description fragments split on commas; each is an online-only (r
 
 Real locations (e.g. NYC for Clarity, NY for Keely, Nashville for Nashville Therapy Group)
 are suggested by names only and need each owner's confirmation before being set.
+
+## 17. Release of 2026-12-18 (production, commit 835d0e5d)
+
+Deployed: upload hardening + cache invalidation (commits 8402dd78, 835d0e5d), deployment
+`dpl_HK67pXFoeX5c9qCbgcffefUDifZP`, READY, no runtime errors. Preview for the same commit was READY first.
+
+`/api/upload` (src/lib/uploads/upload-core.ts, 18 regression tests in
+`npm run test:upload-authorization`): 401 signed-out; purpose `listing` needs a valid listing id
+and the caller to be owner, admin (role read from `profiles`, never from the request) or, while
+unclaimed, a user filling it in to claim it (403/404/400 otherwise); `new-listing` stages photos
+before a listing exists (submit form, admin create) at 20/hour; `event` for vendors/admins;
+files checked by size and magic bytes (type/extension follow real content); unique path
+`uploads/<hmac(user)>/<target>-<slug>-<ts>-<rand>.<ext>`, `upsert:false`; rate limit counted from the
+per-user storage prefix (shared across serverless instances, fails closed with 503).
+Existing images keep their old URLs; no object was moved or deleted.
+
+Storage migration applied (policy changes only): dropped the three permissive authenticated
+`listing-images` policies and the public `category_icons` insert; added admin-only manage
+policies. Policy simulation in production (rolled back): non-admin insert rejected, non-admin
+update 0 rows, authenticated and anon category_icons insert rejected, anon/non-admin reads
+unchanged (689 rows visible), admin insert allowed. Object counts unchanged
+(listing-images 632, category_icons 57, category_pngs 64). Rollback SQL is in the migration header.
+
+Corrupted locations: the six listings had their exact corrupted values verified, were backed up
+to `backup_listing_locations_20261218` (ids, original city/state/region) and city/state set to NULL.
+Region stays "Global (Online Only)"; 22 other live online-only listings already have NULL
+city/state, so they stay visible. Rollback:
+`update listings l set city = b.city, state = b.state from backup_listing_locations_20261218 b where b.id = l.id;`
+
+Subscription tracking migration applied (additive): `listings.stripe_subscription_id` (text,
+nullable) and partial index `idx_listings_stripe_subscription_id`. Before: no such column or
+index (listings had only stripe_plan_id, stripe_session_id). After: 1044 rows, 0 populated.
+Rollback in the migration file. Backfill, webhook verification and reconciliation not run.

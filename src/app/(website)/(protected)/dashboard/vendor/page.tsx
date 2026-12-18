@@ -1,3 +1,4 @@
+import { PortfolioPhotosPrompt } from "@/components/vendor/portfolio-photos-prompt";
 import {
   DistributionBarChart,
   GrowthLineChart,
@@ -205,6 +206,9 @@ export default async function VendorDashboard({
               </div>
             </div>
           )}
+
+        {/* Paid members without portfolio photos */}
+        <PortfolioPhotosPrompt listings={vendorListings} />
 
         {/* ROI Stats Widget */}
         <VendorROIStats vendorId={user.id} />

@@ -773,7 +773,7 @@ export function VendorEditForm({
       )}
       {/* Gallery Images - Standard/Pro */}
       {hasStandardAccess ? (
-        <div className="space-y-2">
+        <div className="space-y-2" id="portfolio-photos">
           <Label>Gallery Images</Label>
           <GalleryUpload
             maxImages={hasProAccess ? 12 : 6}

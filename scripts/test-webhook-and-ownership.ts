@@ -524,6 +524,175 @@ async function run() {
     assert.equal(db.rows("listings")[0].plan, "Pro");
   });
 
+  // =========================================================================
+  // Membership repair: Featured placement is an advertised Pro benefit, so a
+  // paid Pro purchase grants it and the subscription ending revokes it, while
+  // complimentary / founding / manually granted listings are preserved.
+  // =========================================================================
+
+  await test("performProFulfillment: a paid Pro purchase grants Featured along with the plan", async () => {
+    const db = createFakeSupabase();
+    db.seed("listings", [
+      { id: "listing-1", owner_id: "vendor-A", plan: "Free", featured: false },
+    ]);
+    db.seed("profiles", [{ id: "vendor-A", subscription_plan: "Free" }]);
+
+    const result = await performProFulfillment(db, {
+      listingId: "listing-1",
+      vendorId: "vendor-A",
+      stripeSubscriptionId: "sub_111",
+      stripeCustomerId: "cus_A",
+    });
+
+    assert.equal(result.outcome, "fulfilled");
+    const row = db.rows("listings")[0];
+    assert.equal(row.plan, "Pro");
+    assert.equal(row.featured, true, "Pro purchase must grant Featured");
+  });
+
+  await test("performProFulfillment: a discounted (TOP3CITY-style) checkout takes the same path and also grants Featured", async () => {
+    // A discounted checkout still ends in checkout.session.completed with
+    // payment_status paid (or no_payment_required): the handler is the same,
+    // so the entitlement result must be identical to a full-price purchase.
+    const db = createFakeSupabase();
+    db.seed("listings", [
+      { id: "listing-1", owner_id: "vendor-A", plan: "Free", featured: false },
+    ]);
+    db.seed("profiles", [{ id: "vendor-A", subscription_plan: "Free" }]);
+    await performProFulfillment(db, {
+      listingId: "listing-1",
+      vendorId: "vendor-A",
+      stripeSubscriptionId: "sub_promo",
+      stripeCustomerId: "cus_A",
+    });
+    const row = db.rows("listings")[0];
+    assert.equal(row.plan, "Pro");
+    assert.equal(row.featured, true);
+    assert.equal(row.stripe_subscription_id, "sub_promo");
+  });
+
+  await test("performProFulfillment: replaying the same event keeps Featured and creates no duplicates", async () => {
+    const db = createFakeSupabase();
+    db.seed("listings", [
+      { id: "listing-1", owner_id: "vendor-A", plan: "Free", featured: false },
+    ]);
+    db.seed("profiles", [{ id: "vendor-A", subscription_plan: "Free" }]);
+    const params = {
+      listingId: "listing-1",
+      vendorId: "vendor-A",
+      stripeSubscriptionId: "sub_111",
+      stripeCustomerId: "cus_A",
+    };
+    await performProFulfillment(db, params);
+    await performProFulfillment(db, params);
+    assert.equal(db.rows("listings").length, 1);
+    assert.equal(db.rows("listings")[0].featured, true);
+  });
+
+  await test("performProFulfillment: an ownership conflict grants neither Pro nor Featured", async () => {
+    const db = createFakeSupabase();
+    db.seed("listings", [
+      { id: "listing-B", owner_id: "vendor-B", plan: "Free", featured: false },
+    ]);
+    const result = await performProFulfillment(db, {
+      listingId: "listing-B",
+      vendorId: "vendor-A",
+      stripeSubscriptionId: "sub_x",
+      stripeCustomerId: "cus_A",
+    });
+    assert.equal(result.outcome, "ownership_conflict");
+    const row = db.rows("listings")[0];
+    assert.equal(row.plan, "Free");
+    assert.equal(row.featured, false);
+  });
+
+  await test("performSubscriptionDowngrade: an ended subscription revokes the Featured status it granted", async () => {
+    const db = createFakeSupabase();
+    db.seed("listings", [
+      {
+        id: "listing-1",
+        owner_id: "vendor-A",
+        plan: "Pro",
+        featured: true,
+        stripe_subscription_id: "sub_111",
+        comped: false,
+      },
+    ]);
+    db.seed("profiles", [{ id: "vendor-A", subscription_plan: "Pro" }]);
+
+    await performSubscriptionDowngrade(db, "sub_111");
+
+    const row = db.rows("listings")[0];
+    assert.equal(row.plan, "Free");
+    assert.equal(row.featured, false);
+  });
+
+  await test("performSubscriptionDowngrade: a comped Featured listing keeps both Pro and Featured", async () => {
+    const db = createFakeSupabase();
+    db.seed("listings", [
+      {
+        id: "listing-1",
+        owner_id: "vendor-A",
+        plan: "Pro",
+        featured: true,
+        stripe_subscription_id: "sub_111",
+        comped: true,
+      },
+    ]);
+    await performSubscriptionDowngrade(db, "sub_111");
+    const row = db.rows("listings")[0];
+    assert.equal(row.plan, "Pro");
+    assert.equal(row.featured, true);
+  });
+
+  await test("performSubscriptionDowngrade: founding/manual Featured listings with no tracked subscription are untouched", async () => {
+    const db = createFakeSupabase();
+    db.seed("listings", [
+      {
+        id: "founding-1",
+        owner_id: "vendor-F",
+        plan: "Founding Pro",
+        featured: true,
+        comped: false,
+      },
+    ]);
+    // An unrelated subscription ending must not match a listing that never
+    // tracked one.
+    const result = await performSubscriptionDowngrade(db, "sub_unrelated");
+    assert.deepEqual(result.listingsDowngraded, []);
+    const row = db.rows("listings")[0];
+    assert.equal(row.plan, "Founding Pro");
+    assert.equal(row.featured, true);
+  });
+
+  await test("performSubscriptionDowngrade: ending one subscription leaves a different Pro+Featured listing alone (out-of-order safe)", async () => {
+    const db = createFakeSupabase();
+    db.seed("listings", [
+      {
+        id: "old",
+        owner_id: "vendor-A",
+        plan: "Pro",
+        featured: true,
+        stripe_subscription_id: "sub_old",
+        comped: false,
+      },
+      {
+        id: "new",
+        owner_id: "vendor-A",
+        plan: "Pro",
+        featured: true,
+        stripe_subscription_id: "sub_new",
+        comped: false,
+      },
+    ]);
+    await performSubscriptionDowngrade(db, "sub_old");
+    const [oldRow, newRow] = db.rows("listings");
+    assert.equal(oldRow.plan, "Free");
+    assert.equal(oldRow.featured, false);
+    assert.equal(newRow.plan, "Pro");
+    assert.equal(newRow.featured, true);
+  });
+
   console.log(`\n${passed} passed`);
 }
 

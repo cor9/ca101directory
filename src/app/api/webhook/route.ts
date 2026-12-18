@@ -5,6 +5,7 @@ import {
   performSubscriptionDowngrade,
   recordCommissionAttribution,
 } from "@/lib/billing/webhook-core";
+import { PRO_INCLUDES_FEATURED } from "@/config/membership";
 import { computeRefundAdjustment } from "@/lib/commission";
 import { createServerClient } from "@/lib/supabase";
 import { headers } from "next/headers";
@@ -187,7 +188,19 @@ async function handleCheckoutCompleted(event: Stripe.Event) {
       console.error("[webhook] failed to fulfill Pro upgrade:", result.message);
       throw new Error(result.message); // Stripe retries
     } else {
-      console.log(`[webhook] fulfilled Pro upgrade for listing ${listingId}`);
+      // One structured line per fulfillment so a paid checkout can always be
+      // traced to its listing (Vercel logs: search "membership.fulfilled").
+      console.log(
+        JSON.stringify({
+          evt: "membership.fulfilled",
+          stripeEventId: event.id,
+          checkoutSessionId: session.id,
+          listingId,
+          vendorId: vendorId ?? null,
+          subscriptionId: (session.subscription as string) || null,
+          featuredGranted: PRO_INCLUDES_FEATURED,
+        }),
+      );
     }
   }
 

@@ -1,4 +1,5 @@
 import { ATTRIBUTION_WINDOW_DAYS } from "@/config/commission";
+import { PRO_INCLUDES_FEATURED } from "@/config/membership";
 import { computeCommission, resolveAttribution } from "@/lib/commission";
 import type { SupabaseFilterBuilder } from "@/lib/listings/update-listing-core";
 
@@ -96,6 +97,11 @@ export async function performProFulfillment(
     plan: "Pro",
     updated_at: new Date().toISOString(),
   };
+  // Featured placement is an advertised Pro benefit (config/membership.ts).
+  // An absolute SET, so replayed events converge instead of compounding.
+  if (PRO_INCLUDES_FEATURED) {
+    fulfillmentUpdate.featured = true;
+  }
   if (params.vendorId) {
     fulfillmentUpdate.owner_id = params.vendorId;
     fulfillmentUpdate.is_claimed = true;
@@ -203,6 +209,11 @@ export async function performSubscriptionDowngrade(
       .from("listings")
       .update({
         plan: "Free",
+        // Featured came with the paid Pro plan, so it ends with it. Comped
+        // listings never reach this point (skipped above) and listings with
+        // no tracked subscription (founding/manual grants) never match the
+        // lookup, so their Featured status is preserved.
+        ...(PRO_INCLUDES_FEATURED ? { featured: false } : {}),
         stripe_subscription_id: null,
         updated_at: new Date().toISOString(),
       })
